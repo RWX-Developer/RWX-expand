@@ -68,7 +68,8 @@ public class Resource {
         return this.t;
     }
 
-    public static void e() {
+    // RWX: A/C 是全局资源注册表，并行解析多个 MOD 时会同时 find + add。
+    public static synchronized void e() {
         Iterator it = A.iterator();
         while (it.hasNext()) {
             ((Resource) it.next()).g();
@@ -233,7 +234,7 @@ public class Resource {
     protected Resource() {
     }
 
-    public static Resource a(String str) {
+    public static synchronized Resource a(String str) {
         String lowerCase = str.toLowerCase(Locale.ENGLISH);
         for (Resource resource : C) {
             if (resource.b.equalsIgnoreCase(lowerCase)) {
@@ -243,7 +244,7 @@ public class Resource {
         return null;
     }
 
-    public static Resource a(Resource resource) {
+    public static synchronized Resource a(Resource resource) {
         Iterator it = A.iterator();
         while (it.hasNext()) {
             if (((Resource) it.next()).b.equals(resource.b)) {
@@ -255,7 +256,7 @@ public class Resource {
         return resource;
     }
 
-    public static Resource a(String str, boolean z, boolean z2) {
+    public static synchronized Resource a(String str, boolean z, boolean z2) {
         for (Resource resource : A) {
             if (resource.b.equals(str)) {
                 return resource;
@@ -269,7 +270,7 @@ public class Resource {
         return resource2;
     }
 
-    public static Resource b(String str) {
+    public static synchronized Resource b(String str) {
         for (Resource resource : A) {
             if (resource.b.equals(str)) {
                 return resource;

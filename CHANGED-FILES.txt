@@ -425,3 +425,30 @@
 #   108,015,591B md5=e1dce2a8d5a0a56f8f1ebd123d3cce9a。
 # 部署：桌面 jar 113,738,583B md5=6cba091b44dce10f2cf5916ddd98c0af；
 #   mod jar 181,126B md5=dcf90afce64fa16069d2c30a6910d0dd（旧包已备份）。
+#
+# 2026-11-28 晚：安卓日志 D:/文logs(1).zip 分析——进游戏灰屏 143s / 切界面卡 / 帧 200ms+
+# 日志 A/B（同一台真机、同一个 799 单位 MOD）：
+#   并行开启（旧包）：CustomUnits took 9,166ms，Loading 14,534ms；
+#   并行关闭（上轮 bugfix）：CustomUnits took 138,233ms，Loading 143,554ms。
+#   关并行是上轮为修 strictLevel 误判做的错误取舍，本轮改为修竞态后恢复并行。
+# 其它证据：RWX_BOOL_PARSE 40,993 次 18,681ms 0 命中；Minimap 512~785ms；
+#   RWX_PROBE_TYPE 首 tick 920 行 + 寻路/对象探针每帧几十行同步 flush；战斗 tick 220→256 用 8s。
+# 修复（默认行为）：
+#   M CustomUnitConfigParser.java  RWX_PARALLEL_UNIT 默认恢复 true；关闭仍可用 flags=0 或 -Drwx.parallelUnitParse=false。
+#   M AnimationTag.java  c() 加 synchronized：静态标签 ArrayList 的遍历+add 并发 CME。
+#   M LogicBoolean.java  getParameters() 双重检查+同步：反射 ParameterMapping HashMap 并发 put。
+#   M LogicBooleanLoader.java  RWX_BOOL_CACHE 默认 true；WeakHashMap 改同步包装，get/put 分锁、解析在锁外。
+#   M ModInfo.java  addError/addWarning 加 synchronized：并行线程同时给同一 MOD 记错。
+#   M VariableSubstitutionParser.java  a() 加 synchronized：静态 ExpressionEvaluator 全局 VariableMap 被并发清空，
+#     真机/桌面表现为 "Could not find variable with name: number"。
+#   M Resource.java  A/C 全局资源注册表的 5 个静态方法加 synchronized：遍历+add 并发 CME。
+#   M RwxProbe.java  RWX_PROBE 改显式 opt-in（=1/on/true），默认静默，取消首 tick 920 行刷屏。
+#   M RwxPerf.java  out() 仅在 RWX_PROF 或 RWX_FULL_PROBE 开启时输出，取消每帧同步写盘+flush。
+# 验证：build-lagfix-*.log 全量构建成功；headless 180 tick 三次冒烟 exit=0，
+#   最后一次（lagfix-smoke3.log）无任何 CME / 变量错误 / MOD 被禁用；
+#   RWX_UNIT_PARALLEL enabled=true（131+657 文件），RWX_BOOL_PARSE cache=true，
+#   CustomUnits took 14,467ms（桌面无头，同机串行 138s 为安卓数据）；
+#   RWX_PROBE_TYPE / RWX_SOLVER / RWX_PRUNE_SAFE / RWX_OBJECT_NULL_TAIL 均 0 行。
+# APK：android/rwx-lagfix-debug.apk 109,029,107B md5=2815d95c003d30c3743debc24a5d8a51。
+# 部署：桌面 jar 113,738,888B md5=86fd3ddcae60fc4793e63a47979f3b57；
+#   mod jar 181,126B md5=dcf90afce64fa16069d2c30a6910d0dd。旧包均已备份。

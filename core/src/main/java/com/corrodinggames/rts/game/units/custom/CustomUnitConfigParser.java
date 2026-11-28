@@ -90,11 +90,12 @@ public class CustomUnitConfigParser {
     public static FastArrayList tempUnitList = new FastArrayList();
 
     // ==== RWX: 并行加载单位配置 ====
-    // 1.2.1 同步包曾把并行解析默认打开，但解析线程共享 currentModInfo / iniCache /
-    // pendingUnitFiles，mergeAndApplyUnitChanges 又会合入全局 all-units.template 的
-    // strictLevel: 1。真机上出现严格等级 0 的旧 MOD 被当成 1、warning 被转成 error，
-    // 原版能加载的 MOD 反而加载失败。这里恢复原版默认值 false；需要性能时显式开启。
-    // 开启方式：flags 文件 RWX_PARALLEL_UNIT=1，或系统属性 -Drwx.parallelUnitParse=true。
+    // 真机 A/B：并行开启时 131 文件 2.8 秒、799 单位 MOD 加载 ~9 秒；
+    // 并行关闭后同一 MOD 加载 138 秒，进游戏灰屏 2 分多钟。因此恢复默认开启。
+    // 之前并发下的 CME 已逐项修掉：AnimationTag.c 静态列表、LogicBoolean 参数映射、
+    // LogicBooleanLoader 表达式缓存、ModInfo.addError/addWarning 均已同步；
+    // strictLevel 误判另由 CoreSpec strictLevel:Int 与重复键只在 >=1 转 error 修复。
+    // 关闭方式：flags 文件 RWX_PARALLEL_UNIT=0，或系统属性 -Drwx.parallelUnitParse=false。
     private static boolean PARALLEL_UNIT_ENABLED = rwxComputeParallelUnit();
 
     private static boolean rwxComputeParallelUnit() {
@@ -105,7 +106,7 @@ public class CustomUnitConfigParser {
         if ("true".equalsIgnoreCase(property)) {
             return true;
         }
-        return io.github.rwx.probe.RwxFlags.isOnDefault("RWX_PARALLEL_UNIT", false);
+        return io.github.rwx.probe.RwxFlags.isOnDefault("RWX_PARALLEL_UNIT", true);
     }
 
     // 静态字段在类加载时就定型，那时容器（Koin）还没起来、读不到 flags 文件。

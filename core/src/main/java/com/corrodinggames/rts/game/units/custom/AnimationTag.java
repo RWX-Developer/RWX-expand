@@ -61,7 +61,11 @@ public final class AnimationTag {
         return c(strTrim);
     }
 
-    public static AnimationTag c(String str) {
+    // RWX: 并行单位解析时，多个线程会同时解析 withTag= 等动画标签。
+    // 原实现是无保护的「遍历 static ArrayList -> 未命中则 add」，两个线程并发就会
+    // 触发 ConcurrentModificationException（真机日志 21:10:12 起大量出现）。
+    // 这里只同步这一个查找/注册入口，保持列表顺序与身份语义不变。
+    public static synchronized AnimationTag c(String str) {
         String lowerCase = str.trim().toLowerCase(Locale.ROOT);
         for (AnimationTag animationTag : b) {
             if (animationTag.tagName.equals(lowerCase)) {

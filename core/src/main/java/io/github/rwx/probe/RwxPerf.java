@@ -24,6 +24,12 @@ public final class RwxPerf {
     private static java.io.Writer fileOut;
 
     public static synchronized void out(String line) {
+        // RWX: 这些是调试行（寻路 / 对象队列 / 探针统计）。原实现无论 RWX_PROF
+        // 开关都写 rwx.log 并同步 flush 到 rwx-prof.log，拖动时每帧几十行会放大卡顿。
+        // 只在显式开启 RWX_PROF 或全量探针时才输出。
+        if (!ON && !io.github.rwx.probe.RwxFullProbe.enabled()) {
+            return;
+        }
         GameEngine.log(line);
         try {
             if (fileOut == null) {

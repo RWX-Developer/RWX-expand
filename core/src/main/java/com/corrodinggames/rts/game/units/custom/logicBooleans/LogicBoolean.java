@@ -205,10 +205,18 @@ public abstract class LogicBoolean implements Cloneable {
     }
 
     public LogicBooleanLoader.ParameterMapping getParameters() {
+        // RWX: 并行单位解析时首次构造某个布尔类型的 ParameterMapping 会发生并发
+        // check-then-put，HashMap 可能扩容/丢条目并抛 ConcurrentModificationException。
+        // 只在首次构造时同步，命中后仍是一次普通读取。
         LogicBooleanLoader.ParameterMapping parameterMapping = (LogicBooleanLoader.ParameterMapping) parameterMappings.get(getClass());
         if (parameterMapping == null) {
-            parameterMapping = new LogicBooleanLoader.ParameterMapping(getClass());
-            parameterMappings.put(parameterMapping.type, parameterMapping);
+            synchronized (parameterMappings) {
+                parameterMapping = (LogicBooleanLoader.ParameterMapping) parameterMappings.get(getClass());
+                if (parameterMapping == null) {
+                    parameterMapping = new LogicBooleanLoader.ParameterMapping(getClass());
+                    parameterMappings.put(parameterMapping.type, parameterMapping);
+                }
+            }
         }
         return parameterMapping;
     }

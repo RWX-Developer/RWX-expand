@@ -58,9 +58,13 @@ public class LogicBooleanLoader {
     public static long RWX_BOOL_NANOS;
     public static int RWX_BOOL_CALLS;
     public static int RWX_BOOL_HITS;
-    private static final boolean RWX_BOOL_CACHE = io.github.rwx.probe.RwxFlags.isOn("RWX_BOOL_CACHE");
-    private static final java.util.WeakHashMap<CustomUnitConfig, java.util.HashMap<String, LogicBoolean>> RWX_BOOL_MAP
-            = new java.util.WeakHashMap<CustomUnitConfig, java.util.HashMap<String, LogicBoolean>>();
+    // RWX: 真机日志（799 单位大 MOD）显示冷启动有 40993 次布尔解析、累计 18.7 秒，
+    // 缓存 0 命中。默认开缓存；关闭用 RWX_BOOL_CACHE=0。
+    private static final boolean RWX_BOOL_CACHE = io.github.rwx.probe.RwxFlags.isOnDefault("RWX_BOOL_CACHE", true);
+    // 并行解析下 WeakHashMap 的 get/put 复合操作必须自行同步；解析本身放锁外。
+    private static final java.util.Map<CustomUnitConfig, java.util.HashMap<String, LogicBoolean>> RWX_BOOL_MAP
+            = java.util.Collections.synchronizedMap(
+                    new java.util.WeakHashMap<CustomUnitConfig, java.util.HashMap<String, LogicBoolean>>());
     private static final int RWX_BOOL_MAX_ENTRIES = 40000;
     private static int rwxBoolEntries;
 
@@ -77,24 +81,31 @@ public class LogicBooleanLoader {
     public static LogicBoolean parseBooleanBlock(CustomUnitConfig customUnitConfig, String str, boolean z) {
         long rwxT0 = System.nanoTime();
         try {
-            if (RWX_BOOL_CACHE && customUnitConfig != null && str != null && rwxBoolEntries < RWX_BOOL_MAX_ENTRIES) {
+            if (RWX_BOOL_CACHE && customUnitConfig != null && str != null) {
                 String rwxKey = rwxNormalizeKey(str, z);
-                java.util.HashMap<String, LogicBoolean> rwxMap = RWX_BOOL_MAP.get(customUnitConfig);
-                if (rwxMap != null) {
-                    LogicBoolean rwxCached = rwxMap.get(rwxKey);
-                    if (rwxCached != null) {
-                        RWX_BOOL_HITS++;
-                        return rwxCached;
-                    }
+                LogicBoolean rwxCached;
+                synchronized (RWX_BOOL_MAP) {
+                    java.util.HashMap<String, LogicBoolean> rwxMap = RWX_BOOL_MAP.get(customUnitConfig);
+                    rwxCached = rwxMap == null ? null : rwxMap.get(rwxKey);
                 }
+                if (rwxCached != null) {
+                    RWX_BOOL_HITS++;
+                    return rwxCached;
+                }
+                // 解析放锁外：两个线程撞同一表达式最多重复解析一次，不会 CME。
                 LogicBoolean rwxResult = rwxFinish(customUnitConfig, str, z);
-                if (rwxResult != null) {
-                    if (rwxMap == null) {
-                        rwxMap = new java.util.HashMap<String, LogicBoolean>();
-                        RWX_BOOL_MAP.put(customUnitConfig, rwxMap);
+                if (rwxResult != null && rwxBoolEntries < RWX_BOOL_MAX_ENTRIES) {
+                    synchronized (RWX_BOOL_MAP) {
+                        java.util.HashMap<String, LogicBoolean> rwxMap = RWX_BOOL_MAP.get(customUnitConfig);
+                        if (rwxMap == null) {
+                            rwxMap = new java.util.HashMap<String, LogicBoolean>();
+                            RWX_BOOL_MAP.put(customUnitConfig, rwxMap);
+                        }
+                        if (!rwxMap.containsKey(rwxKey)) {
+                            rwxMap.put(rwxKey, rwxResult);
+                            rwxBoolEntries++;
+                        }
                     }
-                    rwxMap.put(rwxKey, rwxResult);
-                    rwxBoolEntries++;
                 }
                 return rwxResult;
             }

@@ -43,9 +43,13 @@ import java.util.TreeMap;
  */
 public final class RwxProbe {
 
+    // RWX: 原默认「只要没写 0 就开」，真机上首 tick 一口气打 920 行单位表，
+    // 每行还同步 flush 到日志文件，进游戏瞬间明显卡顿。改为显式 opt-in：
+    // 环境变量 RWX_PROBE=1 或 rwx-flags.txt 写 RWX_PROBE=1 才输出。
     private static final String RAW = System.getenv("RWX_PROBE");
-    private static final boolean ENABLED = RAW == null
-            || !(RAW.equals("0") || RAW.equalsIgnoreCase("off") || RAW.equalsIgnoreCase("false"));
+    private static final boolean ENABLED = (RAW != null
+            && (RAW.equals("1") || RAW.equalsIgnoreCase("on") || RAW.equalsIgnoreCase("true")))
+            || io.github.rwx.probe.RwxFlags.isOn("RWX_PROBE");
     private static final int PERIOD_TICKS = 300;
     private static final int END_CHECK_TICKS = 30;
     private static final int BAR_FIRST_TICK = 90;

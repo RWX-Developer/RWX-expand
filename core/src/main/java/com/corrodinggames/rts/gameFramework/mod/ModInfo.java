@@ -318,7 +318,9 @@ public class ModInfo extends LegacyModManifest implements Comparable<ModInfo> {
     }
 
     /* JADX INFO: renamed from: a */
-    public void addError(String str) {
+    // RWX: 并行单位解析时多个线程可能同时给同一个 MOD 记录错误，errors/firstError
+    // 必须原子更新，否则 ArrayList.add 触发 ConcurrentModificationException。
+    public synchronized void addError(String str) {
         GameEngine.logColored("Adding error for mod: " + getPaddedTitle() + (isEnabled() ? VariableScope.nullOrMissingString : "(disabled)") + ": " + str);
         if (this.firstError == null) {
             if (!this.disabled) {
@@ -340,7 +342,8 @@ public class ModInfo extends LegacyModManifest implements Comparable<ModInfo> {
     }
 
     /* JADX INFO: renamed from: b */
-    public void addWarning(String str) {
+    // RWX: 同上，并行解析线程共享同一个 ModInfo。
+    public synchronized void addWarning(String str) {
         if (this.warnings.contains(str)) {
             return;
         }
