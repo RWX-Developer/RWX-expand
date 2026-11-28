@@ -452,3 +452,25 @@
 # APK：android/rwx-lagfix-debug.apk 109,029,107B md5=2815d95c003d30c3743debc24a5d8a51。
 # 部署：桌面 jar 113,738,888B md5=86fd3ddcae60fc4793e63a47979f3b57；
 #   mod jar 181,126B md5=dcf90afce64fa16069d2c30a6910d0dd。旧包均已备份。
+#
+# 2026-11-28 深夜：搭建 Android 模拟器回归环境（不依赖真机日志）
+# 本机已具备：Android SDK D:/Game/tools/android-sdk、Hyper-V（HypervisorPresent=true）、
+#   16GB RAM、44GB 可用磁盘；SDK 原缺 emulator 与 system-image。
+# 安装：sdkmanager emulator + system-images;android-28;google_apis;x86_64（约 2.7GB 解压后）；
+#   avdmanager create avd -n rwx_test -k 上述镜像 --device pixel_3a。
+# 模拟器实测：SDK=28、ABI=x86_64、cpus=4、maxHeap=576MB，与用户真机系统版本一致。
+#   emulator 37.3.10 用 gfxstream + SwiftShader；启动参数去掉新版不支持的 -smp。
+#   adb 服务在沙箱里每次调用都重启，脚本用 wait-for-device + 单命令内完成 install/pull；
+#   Git Bash 会把 /sdcard 误路径转换，adb 命令统一加 MSYS_NO_PATHCONV=1。
+# M android/build.gradle.kts  ndk abiFilters 支持 -Prwx.android.abi=x86_64 切到 x86_64，
+#   默认仍 arm64-v8a；x86_64 原生库已随 webrtc 依赖存在（libjingle_peerconnection_so.so 等）。
+# A scripts/android-emulator-test.sh  setup/start/wait/install/flags/run/logs/stop 七个命令。
+# 测试结论：
+#   - x86_64 测试包 rwx-test-x86_64-debug.apk 109,854,576B md5=9fe86bdf15c842b32cb51e22d419c9f6。
+#   - 全量探针生效：RWX_FULL_INIT / RWX_FULL_LIFE / RWX_FULL_SPIKE / RWX_FULL_SUM 均正常输出。
+#   - 原版场景无 game loop failed / 无异常；加载 CustomUnits 20.4s（模拟器 SwiftShader）。
+#   - 推入桌面冒烟曾触发 CME 的 MCvsMN MOD（97MB / 2838 文件）后：
+#     Number of mods:25，无 CME、无 MOD 加载失败、无 error，CustomUnits 20.4s。
+#   - 探针数据：logic/render 单帧多为 5~15ms，但 gapAvg 90~220ms、gapMax 527ms，
+#     尖峰主要落在 teams/aiCore/objects/commands 段。注意模拟器是软件渲染 + 无用户大 MOD，
+#     这组数字只证明探针链路可用，不能直接等同真机结论。

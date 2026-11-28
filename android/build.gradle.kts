@@ -68,8 +68,10 @@ android {
         versionCode = releaseVersionCode
         versionName = project.version.toString()
         ndk {
+            // RWX: 真机包默认 arm64-v8a；模拟器测试用 -Prwx.android.abi=x86_64 切到
+            // x86_64（原生库已随 webrtc 依赖一起打包，能获得 Hyper-V 原生速度）。
             //noinspection ChromeOsAbiSupport
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf(if (project.findProperty("rwx.android.abi") == "x86_64") "x86_64" else "arm64-v8a")
         }
     }
 
