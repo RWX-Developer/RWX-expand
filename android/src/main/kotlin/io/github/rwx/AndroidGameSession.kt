@@ -159,10 +159,19 @@ internal class AndroidGameSession(
         renderBackend.createPresenter(activity).also { createdPresenter ->
             createdPresenter.view.apply {
                 visibility = View.VISIBLE
-                isFocusableInTouchMode = true
+                isFocusableInTouchMode = !requestedOverlay
                 setOnTouchListener { _, event ->
-                    handleMotionEvent(event)
-                    true
+                    // RWX：菜单/弹窗（Compose overlay）在前时，原生游戏 View 绝不能吞掉触摸。
+                    // 某些真机上 Compose Dialog 是独立 window，窗口焦点变化时触摸会落到原生
+                    // View 上；旧版无条件 return true 会把这些事件吃掉，导致模组/导入界面
+                    // “看得见点不动”。overlay 在前时返回 false，让事件分发给上层 Compose；
+                    // 只有游戏中（overlay 隐藏）才喂给游戏并消费。
+                    if (requestedOverlay && (composeView?.isVisible == true)) {
+                        false
+                    } else {
+                        handleMotionEvent(event)
+                        true
+                    }
                 }
             }
             framePresenter = createdPresenter
@@ -433,6 +442,8 @@ internal class AndroidGameSession(
             if (framePresenter !== presenter) return@Runnable
             visibilityUpdate = null
             view.visibility = if (visible) View.VISIBLE else View.GONE
+            // RWX：overlay 在前时原生 View 不抢触摸焦点，避免盖住 Compose 菜单/导入弹窗。
+            view.isFocusableInTouchMode = !uiOverlay
             if (visible) {
                 if (uiOverlay) {
                     composeView?.bringToFront()
@@ -457,6 +468,14 @@ internal class AndroidGameSession(
         val parent = compose.parent as? ViewGroup ?: return
         val composeIndex = parent.indexOfChild(compose)
         val gameIndex = parent.indexOfChild(gameView)
+        // RWX：即便 Z 序正确，也要保证原生 View 不持有触摸焦点，否则真机上会出现
+        // “界面可见但点不动”——触摸被原生 View 抢走后由它自己的 listener 消费。
+        if (gameView.isFocused) {
+            gameView.clearFocus()
+        }
+        if (gameView.isFocusableInTouchMode) {
+            gameView.isFocusableInTouchMode = false
+        }
         if (composeIndex >= 0 && gameIndex >= 0 && composeIndex < gameIndex) {
             compose.bringToFront()
             compose.requestFocus()

@@ -1026,11 +1026,21 @@ public class Minimap {
             Projectile projectile = (Projectile) objArrA[i4];
             if ((projectile.isNuke || (projectile.parentProjectile != null && projectile.parentProjectile.isNuke)) && projectile.sourceUnit != null) {
                 Point pointWorldToScreen2 = worldToScreen(projectile.posX, projectile.posY);
+                // RWX 核武标识修复：这里是画刷实心圆（drawCircle），不是图集精灵，
+                // 必须和其他小地图元素一样钳制在小地图矩形内。worldToScreen 在
+                // !isMapReady 时返回 (-1,-1)，弹体坐标越界时也会算出矩形外的屏幕点，
+                // 不钳制就会被画到战场画面上（表现为单位旁边的孤立白点）。
+                float nukeMarkX = clampX(pointWorldToScreen2.worldX);
+                float nukeMarkY = clampY(pointWorldToScreen2.worldY);
+                if (nukeMarkX < this.x || nukeMarkX > this.x + this.width
+                        || nukeMarkY < this.y || nukeMarkY > this.y + this.height) {
+                    continue;
+                }
                 float f3 = 2.0f;
                 if (projectile.isNuke) {
                     f3 = 4.0f;
                 }
-                graphicsEngine.a(pointWorldToScreen2.worldX, pointWorldToScreen2.worldY, f3, projectile.sourceUnit.team.teamColorPaint);
+                graphicsEngine.a(nukeMarkX, nukeMarkY, f3, projectile.sourceUnit.team.teamColorPaint);
             }
         }
         Point pointWorldToScreen3 = worldToScreen(gameEngine.viewpointXSnapped, gameEngine.viewpointYSnapped);

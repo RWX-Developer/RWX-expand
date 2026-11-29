@@ -474,3 +474,29 @@
 #   - 探针数据：logic/render 单帧多为 5~15ms，但 gapAvg 90~220ms、gapMax 527ms，
 #     尖峰主要落在 teams/aiCore/objects/commands 段。注意模拟器是软件渲染 + 无用户大 MOD，
 #     这组数字只证明探针链路可用，不能直接等同真机结论。
+#
+# ===== 2026-11-29 触屏二次修复 + 小地图核武标识溢出修复 =====
+# 用户反馈两点：真机导入模组界面仍无法触摸；核弹发射后右上角小地图的核武标识会以画刷实心圆
+# 形式溢出到战场界面，固定在单位旁形成孤立白点。用户进一步指出该白点不在游戏资源图集内，
+# 因此排除 effect 精灵/PingType.nuke 方向，确认底层是 graphicsEngine.a(x,y,r,paint) ->
+# Android CanvasGraphicsRenderer.drawCircle()。
+#   M android/.../AndroidGameSession.kt  触屏二次修复：
+#     - createPresenter 的 listener 在 Compose overlay 可见时 return false，不再让原生游戏 View
+#       吞掉 Compose Dialog 的触摸；游戏中仍 handleMotionEvent + return true。
+#     - setGameVisible 时 view.isFocusableInTouchMode = !uiOverlay。
+#     - ensureOverlayZOrder 每帧确保 gameView.clearFocus() 且不再可触摸聚焦，避免真机窗口焦点
+#       变化时触摸落到原生 View。
+#   M core/.../gameFramework/ui/Minimap.java  核武标识圆修复：
+#     - 画核弹/子弹标识前对 worldToScreen 结果做 clampX/clampY，并再次检查在小地图矩形内，
+#       越界 continue；防止 !isMapReady 的 (-1,-1) 或弹体越界坐标画到战场 UI 层。
+#   M scripts/android-emulator-test.sh
+#     - install 时用 cygpath -m 生成 LOCAL_ROOT/LOCAL_APK，避免把 Git Bash /d/... 路径传给
+#       Windows adb.exe 导致 failed to stat。
+# 验证：:core:compileJava 与 :android:assembleDebug 成功；x86_64 测试包模拟器 adb 安装成功。
+#   flags/run/logs：RWX_FULL_INIT 正常，进入 BackgroundBattle 渲染循环，无 game loop failed、
+#   Invalid index、ConcurrentModificationException、Could not find variable、FATAL/ANR。
+#   稳态 rwx-full.log gapAvg 逐渐由 150.84ms 降到 102.87ms，logicAvg 6.97~29.29ms，
+#   renderAvg 2.68~8.44ms（SwiftShader 模拟器仅供链路验证，不等同真机 FPS）。
+# APK：D:/Game/RWX-整合包/android/rwx-nukemark-fix-debug.apk
+#   105,975,542B md5=daf5e17de3cf2d52ac335d031d84953d（含本轮两处修复）。
+# 未纳入版本库：东线1940.rwmod、模拟器截图/logcat、APK 等本地验证产物；仓库仍只含引擎源码。

@@ -27,7 +27,10 @@ PKG="io.github.rwx"
 ACTIVITY="io.github.rwx/.MainActivity"
 APP_LOGDIR="/sdcard/Android/data/$PKG/files/logs"
 # adb.exe 是 Windows 程序，收不到 Git Bash 的 /d/... 路径，转成 D:/...
-LOCAL_LOGDIR="$(cygpath -m "$ROOT" 2>/dev/null || echo "$ROOT")/emulator-logs"
+LOCAL_ROOT="$(cygpath -m "$ROOT" 2>/dev/null || echo "$ROOT")"
+LOCAL_LOGDIR="$LOCAL_ROOT/emulator-logs"
+# adb.exe 是 Windows 程序，安装 APK 时同样必须使用 D:/... 形式，不能传 /d/...
+LOCAL_APK="$LOCAL_ROOT/android/build/outputs/apk/debug/android-debug.apk"
 
 # Git Bash 会把 /sdcard/... 误转成 MSYS 路径，所有 adb 命令都关掉路径转换
 adb_cmd() { MSYS_NO_PATHCONV=1 "$ADB" "$@"; }
@@ -53,7 +56,7 @@ case "${1:-help}" in
   install)
     BUILD_LOG="$ROOT/build-emulator-x86.log" bash "$ROOT/scripts/build.sh" -Prwx.android.abi=x86_64 :android:assembleDebug
     wait_device
-    adb_cmd install -r "$ROOT/android/build/outputs/apk/debug/android-debug.apk"
+    adb_cmd install -r "$LOCAL_APK"
     ;;
   flags)
     wait_device
