@@ -1706,8 +1706,9 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
 
     /* JADX INFO: renamed from: f */
     // RWX 每队单位快照：bE 结构或队伍归属变化后，首次访问时重建；
-    // 「只扫本队」的 AI 循环走快照，O(全场) 降 O(本队)。数组换引用不清空，
-    // 持有旧数组的遍历最多晚一拍看到新单位，不会越界也不会读到 null。
+    // 「只扫本队」的 AI 循环走快照，O(全场) 降 O(本队)。
+    // 不变式：rwxSnap[0 .. rwxSnapSize) 一定非空，且都属于本队。
+    // 数组与 size 只发给「本轮登记为持有者」的同一个队伍对象（见 rwxTeamOwners）。
     public BaseUnit[] rwxSnap = new BaseUnit[0];
     public int rwxSnapSize;
     private static int rwxStructureStamp = 1;
@@ -1717,6 +1718,17 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
     public static long RWX_SNAP_BUILDS = 0;
     public static long RWX_SNAP_UNITS = 0;
     private static int[] rwxTeamCounts = new int[64];
+    // RWX：本轮真正「持有这些单位」的队伍对象，按 teamId 索引，一律以 unit.team 为准。
+    // 之前数组按 unit.team 填、size 却按 teamColorArray 发布（k(t3)）。换图重进 / 队伍被
+    // "Being replaced" 时 teamColorArray[t] 可能指向另一个 teamId 的队伍，于是把 A 队的
+    // 单位数写成了 B 队的 rwxSnapSize，B 队尾部槽位还是 new BaseUnit[n] 的 null，
+    // 读到就抛 NullPointerException: Cannot read field "team" because "baseUnit" is null。
+    private static PlayerTeam[] rwxTeamOwners = new PlayerTeam[64];
+    // 上一轮发布过 size 的队伍；重建前统一清零，避免「这轮没单位却留着旧 size」
+    private static PlayerTeam[] rwxSnapPublished = new PlayerTeam[64];
+    private static int rwxSnapPublishedN = 0;
+    /** 快照尾部出现空槽而被截断的次数（正常应恒为 0，>0 说明还有别的写入路径）。 */
+    public static long RWX_SNAP_CLAMPS = 0;
 
     /** 单位增删/换队后调用（逻辑线程） */
     public static void rwxStructureChanged() {
@@ -1743,50 +1755,91 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
             rwxTeamCounts = new int[TEAM_ENEMIES];
             rwxTeamCursors = new int[TEAM_ENEMIES];
         }
-        // 两趟分配：pass1 计数（O(size)），pass2 游标写入（O(size)），不再 O(队数×size)
+        if (rwxTeamOwners.length < TEAM_ENEMIES) {
+            rwxTeamOwners = new PlayerTeam[TEAM_ENEMIES];
+            rwxSnapPublished = new PlayerTeam[TEAM_ENEMIES];
+            rwxSnapPublishedN = 0;
+        }
+        // 三趟：pass1 计数 + 登记持有者（O(size)），pass2 游标写入（O(size)），pass3 发布 size
         java.util.Arrays.fill(rwxTeamCounts, 0, TEAM_ENEMIES, 0);
+        java.util.Arrays.fill(rwxTeamOwners, 0, TEAM_ENEMIES, null);
         for (int i2 = 0; i2 < size; i2++) {
-            PlayerTeam playerTeam = baseUnitArrA[i2].team;
+            BaseUnit rwxU = baseUnitArrA[i2];
+            if (rwxU == null) {
+                continue;
+            }
+            PlayerTeam playerTeam = rwxU.team;
             if (playerTeam != null && playerTeam.teamId >= 0 && playerTeam.teamId < TEAM_ENEMIES) {
+                // RWX：登记的是「单位自己的 team 引用」，不是 teamColorArray[t]。
+                // 同一个 teamId 出现两个对象（替换中）时，后出现的持有者生效，size 只发给它。
+                rwxTeamOwners[playerTeam.teamId] = playerTeam;
                 rwxTeamCounts[playerTeam.teamId]++;
             }
         }
+        // 上一轮发布过 size 的队伍先清零：这轮没单位的队伍不能留着旧 size（否则读到上局残留）
+        for (int p = 0; p < rwxSnapPublishedN; p++) {
+            PlayerTeam prev = rwxSnapPublished[p];
+            if (prev != null) {
+                prev.rwxSnapSize = 0;
+            }
+        }
+        rwxSnapPublishedN = 0;
         for (int t = 0; t < TEAM_ENEMIES; t++) {
-            PlayerTeam playerTeam2 = k(t);
-            if (playerTeam2 == null) {
+            rwxTeamCursors[t] = 0;
+            PlayerTeam owner = rwxTeamOwners[t];
+            if (owner == null) {
                 continue;
             }
             int count = rwxTeamCounts[t];
-            rwxTeamCursors[t] = 0;
-            if (count == 0) {
-                playerTeam2.rwxSnapSize = 0;
-                continue;
-            }
-            if (playerTeam2.rwxSnap.length < count) {
+            if (owner.rwxSnap.length < count) {
                 // RWX：容量不够才换更大的数组；够用时就地重写前 count 个槽位
-
-                playerTeam2.rwxSnap = new BaseUnit[count];
+                owner.rwxSnap = new BaseUnit[count];
             }
-
+            if (rwxSnapPublishedN < rwxSnapPublished.length) {
+                rwxSnapPublished[rwxSnapPublishedN++] = owner;
+            }
         }
         for (int i3 = 0; i3 < size; i3++) {
             BaseUnit baseUnit = baseUnitArrA[i3];
+            if (baseUnit == null) {
+                continue;
+            }
             PlayerTeam playerTeam3 = baseUnit.team;
-            if (playerTeam3 == null || playerTeam3.teamId < 0 || playerTeam3.teamId >= TEAM_ENEMIES || rwxTeamCounts[playerTeam3.teamId] == 0) {
+            if (playerTeam3 == null || playerTeam3.teamId < 0 || playerTeam3.teamId >= TEAM_ENEMIES) {
                 continue;
             }
             int t2 = playerTeam3.teamId;
-            // RWX：就地填充是刻意的：数组长度只增不减、填完才更新 rwxSnapSize，
-            // 同线程中途持有旧引用的循环最多读到残留旧条目（谓词 team==this 过滤掉）或漏新条目（晚一拍）；
-            // 所有读方都按 rwxSnapSize 截断，不会读到 null 或越界。
+            // RWX：只写「本轮登记为持有者」的那个对象，保证数组与 size 落在同一对象上
+            if (rwxTeamOwners[t2] != playerTeam3) {
+                continue;
+            }
             playerTeam3.rwxSnap[rwxTeamCursors[t2]] = baseUnit;
             rwxTeamCursors[t2]++;
         }
+        // pass3：发布 size。写的是 owner（= unit.team），不是 teamColorArray，杜绝错位。
+        // 另外把「首个空槽」当真正的结束位置，任何异常路径都不会让读方越过有效数据。
         for (int t3 = 0; t3 < TEAM_ENEMIES; t3++) {
-            PlayerTeam playerTeam4 = k(t3);
-            if (playerTeam4 != null) {
-                playerTeam4.rwxSnapSize = rwxTeamCursors[t3];
+            PlayerTeam owner = rwxTeamOwners[t3];
+            if (owner == null) {
+                continue;
             }
+            int n = rwxTeamCursors[t3];
+            BaseUnit[] arr = owner.rwxSnap;
+            if (n > arr.length) {
+                n = arr.length;
+            }
+            for (int k = 0; k < n; k++) {
+                if (arr[k] == null) {
+                    n = k;
+                    if (RWX_SNAP_CLAMPS < 8) {
+                        com.corrodinggames.rts.gameFramework.GameEngine.log("RWX_SNAP_CLAMP team=" + owner.teamId
+                                + " cursor=" + rwxTeamCursors[t3] + " firstNull=" + k);
+                    }
+                    RWX_SNAP_CLAMPS++;
+                    break;
+                }
+            }
+            owner.rwxSnapSize = n;
         }
     }
 

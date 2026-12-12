@@ -4399,7 +4399,8 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     }
 
     // RWX：RWX_TRIGGER_STATS=1 时统计自动触发条件的求值次数，默认零开销（静态字段在无触发器单位上也不访问）
-    static final boolean RWX_TRIGGER_STATS = System.getenv("RWX_TRIGGER_STATS") != null;
+    static final boolean RWX_TRIGGER_STATS = System.getenv("RWX_TRIGGER_STATS") != null
+            || System.getProperty("RWX_TRIGGER_STATS") != null;
 
     // RWX：每帧触发桶的相位错开。-Drwx.trigStride=N（默认 2，传 1 关闭）。
     // 背景：every4/every8 两档本来就按 (tick + objectId) % N 错开，只有 everyFrame 桶是每 tick 全量求值。
@@ -4483,7 +4484,10 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (RWX_TRIGGER_STATS) {
             rwConditionsEvaluated += customUnitConditionArr.length;
             if (rwConditionsEvaluated % 2097152L == 0L && customUnitConditionArr.length > 0) {
-                GameEngine.log("RWX_TRIGGERSTATS conditionEvals=" + rwConditionsEvaluated + " evalFrames=" + rwTriggerFrames);
+                GameEngine.log("RWX_TRIGGERSTATS conditionEvals=" + rwConditionsEvaluated
+                        + " evalFrames=" + rwTriggerFrames
+                        + " rangeHit=" + io.github.rwx.ai.RwxRangeCountCache.HITS
+                        + " rangeMiss=" + io.github.rwx.ai.RwxRangeCountCache.MISSES);
             }
         }
         for (CustomUnitCondition customUnitCondition : customUnitConditionArr) {

@@ -981,6 +981,17 @@ public final class CustomUnitConfig implements UnitType {
     /* JADX INFO: renamed from: gh */
     ArrayList<CustomActionDef> customActionDefs = new ArrayList();
 
+    /** RWX：只读暴露动作定义，供 AI 判断这座工厂到底会产出什么单位。 */
+    public java.util.List<CustomActionDef> rwxActionDefs() {
+        return this.customActionDefs;
+    }
+
+    /** RWX：只读暴露附属挂点，供工厂分类沿“工厂 → 附属物 → 附属物产出”链递归。 */
+    public java.util.List<com.corrodinggames.rts.game.units.custom.hooks.AttachmentSlotDefinition>
+            rwxAttachmentSlots() {
+        return this.attachmentSlotDefinitions;
+    }
+
     /* JADX INFO: renamed from: gj */
     int localeReloadCount = -1;
 

@@ -24,6 +24,15 @@ public class UnitStatsAction extends LogicAction {
     /* JADX INFO: renamed from: a */
     boolean deleteSelf;
 
+    /**
+     * RWX：这个动作执行时是否自毁。模组里「空气」这类占位建筑用
+     * {@code autoTriggerOnEvent:completeAndActive + deleteSelf:true} 把自己删掉，
+     * AI 必须能看见这个标记，否则会把它当成正常建筑反复建造。
+     */
+    public boolean rwxDeletesSelf() {
+        return this.deleteSelf;
+    }
+
     /* JADX INFO: renamed from: b */
     boolean switchToNeutralTeam;
 

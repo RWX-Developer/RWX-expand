@@ -7,6 +7,7 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Cursor
 import java.awt.Graphics
+import java.awt.Toolkit
 import java.awt.KeyboardFocusManager
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -124,11 +125,31 @@ internal class ComposeTexturePanel(private val panel: ComposePanel) : JPanel(Bor
 
     private var dispatchingInput = false
 
+    // RWX：输入链路探针（前 80 条）。用于确认「按钮完全没反应」到底断在哪一环：
+    // canvas 没收到 → dispatchInput 没进 → 转发目标不对 → Compose 收到但状态门控。
+    private var inputProbeCount = 0
+
+    private fun probeInput(message: String) {
+        if (inputProbeCount >= 80) return
+        inputProbeCount++
+        io.github.rwx.probe.RwxFullProbe.out("RWX_UI_INPUT $message")
+    }
+
     fun dispatchInput(event: InputEvent): Boolean {
-        if (!nativePresentation || !panel.isShowing) return false
+        // RWX：转发的唯一判据是「UI 面板真的在屏幕上」。
+        // 旧写法还要求 nativePresentation（表示 UI 走 Slick 合成到 GL 纹理，纯渲染细节）。
+        // 两者一旦出现瞬时不一致，事件就会被判成「不需要 UI」直接退回给游戏，
+        // 表现正是「按钮看得见、点了完全没反应，也没有按下动画」。
+        if (!panel.isShowing || !panel.isVisible) return false
+        if (event is MouseEvent && (event.id == MouseEvent.MOUSE_PRESSED || event.id == MouseEvent.MOUSE_RELEASED)) {
+            probeInput("enter id=${event.id} native=$nativePresentation showing=${panel.isShowing} " +
+                "panel=${panel.width}x${panel.height} src=${event.component?.javaClass?.simpleName} " +
+                "x=${event.x} y=${event.y}")
+        }
         // RWX：同一手势在 Compose 内部被重新派发时（见 renderUi 的重入注释），
         // 消费掉外层这一次，不让两个派发栈同时改同一个手势队列。
         if (dispatchingInput) {
+            probeInput("reentrant-drop id=${event.id}")
             event.consume()
             return true
         }
@@ -145,8 +166,17 @@ internal class ComposeTexturePanel(private val panel: ComposePanel) : JPanel(Bor
             is MouseEvent -> {
                 val point = SwingUtilities.convertPoint(event.component, event.point, panel)
                 val pointerTarget = SwingUtilities.getDeepestComponentAt(panel, point.x, point.y) ?: panel
-                val target = if (event is MouseWheelEvent) panel else pointerTarget
-                target.dispatchEvent(SwingUtilities.convertMouseEvent(event.component, event, target))
+                // RWX：鼠标事件必须投回 AWT 事件队列，不能直接 target.dispatchEvent()。
+                // Compose Desktop 的输入是在事件队列层接的（AWTEventListener + 组件监听），
+                // 直接 dispatchEvent 只会在组件自己的 processMouseEvent 里转一圈，
+                // Compose 完全收不到 —— 症状正是「按钮看得见、点了没反应、连按下动画都没有」，
+                // 而且模态弹窗的遮罩同样点不动，用户会被永久卡在弹窗上。
+                val converted = SwingUtilities.convertMouseEvent(event.component, event, pointerTarget)
+                if (event.id == MouseEvent.MOUSE_PRESSED || event.id == MouseEvent.MOUSE_RELEASED) {
+                    probeInput("post id=${event.id} point=${point.x},${point.y} " +
+                        "target=${pointerTarget.javaClass.name} targetShowing=${pointerTarget.isShowing}")
+                }
+                Toolkit.getDefaultToolkit().systemEventQueue.postEvent(converted)
                 if (pointerOwner == null) {
                     pointerOwner = event.component
                     gameCursor = event.component.cursor

@@ -332,7 +332,7 @@ public class BaseZone extends AIStrategyNode {
     // 谓词链（含 isActive/canAfford 这些同 tick 内会变的），所以选中的对象、
     // lastTimeBuilt 的自增次数、RNG 消耗次数与改前完全一致。桶在单位存活期间
     // 不会过期（isCombatCustomUnit / instanceof 都是单位类型上的静态性质）。
-    public static final boolean rwxZoneBuckets = !"0".equals(System.getProperty("rwx.zoneBuckets", "1"));
+    public static final boolean rwxZoneBuckets = !"0".equals(io.github.rwx.probe.RwxFlags.resolve("RWX_ZONE_BUCKETS", "RWX_ZONE_BUCKETS", "rwx.zoneBuckets", "1"));
     private final UnitList rwxFactoryUnits = new UnitList();
     private final UnitList rwxIdleCandidateUnits = new UnitList();
     private final UnitList rwxHarvesterUnits = new UnitList();
@@ -523,6 +523,16 @@ public class BaseZone extends AIStrategyNode {
 
     private int rwxCanBTick = -1;
     private final HashSet rwxCanBSet = new HashSet();
+    /** 本次物化时真正贡献了候选的建造者数量（诊断用）。 */
+    private int rwxCanBSrcN = 0;
+    /** 本队可建造单位（工厂 + 建筑型/移动建造者）的缓存名单，每 tick 重建。 */
+    private final UnitList rwxCanBBuilders = new UnitList();
+
+    // RWX：单个建造者的可建造类型集合（按 tick + 建造者身份缓存）。
+    // getBestBuildingToBuild 每 tick 会被调用多次，不能每次都重读动作表。
+    private long rwxBuilderCanBTick = -1L;
+    private BaseUnit rwxBuilderCanBFor = null;
+    private final HashSet rwxBuilderCanBSet = new HashSet();
 
     public boolean canBuild(UnitType unitType) {
         GameEngine gameEngine = GameEngine.getInstance();
@@ -536,22 +546,34 @@ public class BaseZone extends AIStrategyNode {
         return this.rwxCanBSet.contains(unitType);
     }
 
+    /**
+     * 物化「本队能造哪些建筑」。
+     *
+     * <p>候选来自<em>每一个可建造单位自己的动作表</em>，而不是 zone 内的工厂桶：
+     * 模组里不少建造者是建筑本身（{@code CustomUnit} + {@code useAsBuilder}，
+     * 并不是 {@code FactoryQueueInterface}），以前只扫工厂桶，这些建筑能造的东西
+     * 整个 AI 都看不见 —— 表现就是「建筑工厂明明在场，AI 却一直不盖它会盖的楼」。
+     *
+     * <p>谓词与 {@link #findBuilderForUnitType} 用的是同一个 {@link #rwxIsBuilderCapable}，
+     * 所以这里枚举到的建造者，下命令时一定找得到，不会出现「选了类型却没有执行者」。
+     */
     private void rwxRefreshBuildableSet(int tick) {
         if (this.rwxCanBTick == tick) {
             return;
         }
         this.rwxCanBTick = tick;
         this.rwxCanBSet.clear();
-        // RWX：区域化名单——只关心工厂，走工厂桶
-        UnitList rwxListC = rwxChecked(rwxFactories(), 0, "factory");
-        BaseUnit[] baseUnitArrA = rwxListC.a();
-        int size = rwxListC.size();
-        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_LIST, size);
+        this.rwxCanBBuilders.clear();
+        this.rwxCanBSrcN = 0;
+        BaseUnit[] units = this.aiController.rwxTeamUnits();
+        int size = Math.min(this.aiController.rwxSnapSize, units.length);
+        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, size);
         for (int i = 0; i < size; i++) {
-            BaseUnit baseUnit = baseUnitArrA[i];
-            // 候选只从工厂类单位的生产动作里取（attached 型），谓词仍走 canUseActionForUnitType，
-            // 与原三层循环（unitsInZone × unitTypesInZone × 动作匹配）判定逐字等价。
-            if (!(baseUnit instanceof FactoryQueueInterface) || !(baseUnit instanceof OrderableUnit)) {
+            BaseUnit baseUnit = units[i];
+            if (baseUnit == null || baseUnit.isDead || baseUnit.team != this.aiController) {
+                continue;
+            }
+            if (!(baseUnit instanceof OrderableUnit) || !rwxIsBuilderCapable(baseUnit)) {
                 continue;
             }
             OrderableUnit builder = (OrderableUnit) baseUnit;
@@ -562,19 +584,77 @@ public class BaseZone extends AIStrategyNode {
             if (actions == null) {
                 continue;
             }
+            boolean contributed = false;
             for (Object o : actions) {
                 AbstractUnitAction action = (AbstractUnitAction) o;
                 UnitType t = action.getAttachedUnitType();
-                if (t != null && !this.rwxCanBSet.contains(t) && builder.canUseActionForUnitType(t, true)) {
-                    this.rwxCanBSet.add(t);
+                if (t == null || this.rwxCanBSet.contains(t)) {
+                    continue;
                 }
+                if (builder.canUseActionForUnitType(t, true)) {
+                    this.rwxCanBSet.add(t);
+                    contributed = true;
+                }
+            }
+            if (contributed) {
+                this.rwxCanBSrcN++;
+                this.rwxCanBBuilders.add(baseUnit);
             }
         }
     }
 
+    /** 本次物化时贡献了候选的建造者数量（诊断用）。 */
+    public int rwxBuildableSourceCount() {
+        return this.rwxCanBSrcN;
+    }
+
+    /**
+     * 单个建造者的可建造建筑类型集合（按 tick + 建造者身份缓存）。
+     *
+     * <p>返回 {@code null} 表示这个建造者一张建造动作都没有 —— 调用方应退回
+     * zone 级并集，否则会因为"挑中的建造者什么都不会"而整轮不建造。
+     */
+    private HashSet rwxBuilderBuildables(BaseUnit builder, long tick) {
+        if (builder == null || !(builder instanceof OrderableUnit)) {
+            return null;
+        }
+        if (this.rwxBuilderCanBTick == tick && this.rwxBuilderCanBFor == builder) {
+            return this.rwxBuilderCanBSet.isEmpty() ? null : this.rwxBuilderCanBSet;
+        }
+        this.rwxBuilderCanBTick = tick;
+        this.rwxBuilderCanBFor = builder;
+        this.rwxBuilderCanBSet.clear();
+        OrderableUnit ou = (OrderableUnit) builder;
+        if (builder.r() != null) {
+            ArrayList actions = ou.getAvailableActions();
+            if (actions != null) {
+                for (Object o : actions) {
+                    AbstractUnitAction action = (AbstractUnitAction) o;
+                    UnitType t = action.getAttachedUnitType();
+                    if (t == null || !t.isBuildingUnit()) {
+                        continue;
+                    }
+                    if (this.rwxBuilderCanBSet.contains(t)) {
+                        continue;
+                    }
+                    if (ou.canUseActionForUnitType(t, true)) {
+                        this.rwxBuilderCanBSet.add(t);
+                    }
+                }
+            }
+        }
+        return this.rwxBuilderCanBSet.isEmpty() ? null : this.rwxBuilderCanBSet;
+    }
+
     // RWX: RWX_AI_STATS=1 时统计 AI 建筑选择分布（默认零开销）；RWX_AI_LEGACY=1 回退旧 0.05 平权重行为
-    static final boolean RWX_AI_STATS = System.getenv("RWX_AI_STATS") != null;
-    static final boolean RWX_AI_LEGACY = System.getenv("RWX_AI_LEGACY") != null;
+    static final boolean RWX_AI_STATS = io.github.rwx.probe.RwxFlags.resolve("RWX_AI_STATS", "RWX_AI_STATS") != null;
+    static final boolean RWX_AI_LEGACY = io.github.rwx.probe.RwxFlags.resolve("RWX_AI_LEGACY", "RWX_AI_LEGACY") != null;
+    /** 海军/水面工厂自带高优先级（RWX_AI_NAVAL_PRIORITY=0 关掉）。 */
+    static final boolean RWX_NAVAL_PRIORITY =
+            io.github.rwx.probe.RwxFlags.isOnDefault("RWX_AI_NAVAL_PRIORITY", true);
+    /** convertTo 能升级成工厂的建筑在建造评分上的加权，百分制（可调）。 */
+    static final float RWX_FACTORY_CONVERSION_BONUS =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_FACTORY_CONVERSION_BONUS_PCT", 40, 0, 500) / 100.0f;
     private static final HashMap rwPickCounts = new HashMap();
     private static int rwPickTotal = 0;
     private static final HashMap rwUnitStats = new HashMap();
@@ -593,15 +673,35 @@ public class BaseZone extends AIStrategyNode {
 
     /* JADX INFO: renamed from: c */
     public UnitType getBestBuildingToBuild() {
+        return getBestBuildingToBuild(null);
+    }
+
+    /** RWX：带 builder 的版本会把建造者自身的 energy/hp/ammo/本地资源也算进造价。 */
+    public UnitType getBestBuildingToBuild(BaseUnit rwxBuilder) {
         GameEngine gameEngine = GameEngine.getInstance();
+        long rwxTick = gameEngine == null ? 0L : gameEngine.currentTick;
         if (this.aiController.isAggressive) {
             return null;
         }
+        // RWX：候选必须是<em>这个建造者自己的动作表</em>里有的建筑。
+        // 旧实现只看 canBuild()（zone 内任意工厂/建造者能造），选出来的类型
+        // 当前这个建造者可能根本造不了，下命令时再去找别人 —— 找不到就 no-builder，
+        // 找到了也是"命令不是它自己能执行的"。现在按动作表硬过滤。
+        HashSet rwxBuilderSet = rwxBuilderBuildables(rwxBuilder, rwxTick);
+        int rwxCandN = 0;
+        int rwxPassN = 0;
         int iCountEnemyUnitsInRange = countUnitsForBuildStrategy(this.aiController.airFactoryUnitBuildStrategy);
         UnitType unitType = null;
         float f = -1.0f;
         for (UnitType unitType2 : UnitTypeEnum.ae) {
             if (!unitType2.isBuildingUnit()) continue;
+            rwxCandN++;
+            // RWX：建成即自毁的占位建筑（模组里的「空气」）永远不进候选。
+            // 它建完就 deleteSelf，场上计数恒为 0，于是每轮都被重新选中，
+            // 把建造令无限扔在一个什么也不产的东西上。
+            if (RwxFactoryKind.isSelfDeleting(unitType2)) continue;
+            if (rwxBuilderSet != null && !rwxBuilderSet.contains(unitType2)) continue;
+            rwxPassN++;
             long tCanB = io.github.rwx.probe.RwxPerf.now();
             boolean rwxCanB = canBuild(unitType2);
             io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_CANB, tCanB);
@@ -626,7 +726,7 @@ public class BaseZone extends AIStrategyNode {
                     int i = iCountUnitsOfType;
                     if (findClosestResource() != null && Utility.getRandomIntInRange(0, 100) < 90) {
                         if (i == 0) {
-                            if (this.aiController.credits < 5000.0d) {
+                            if (!AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 0.8d)) {
                                 f2 = 0.98f;
                             } else {
                                 f2 = 0.58f;
@@ -695,14 +795,17 @@ public class BaseZone extends AIStrategyNode {
                         f2 = 0.02f / iCountUnitsOfType;
                     }
                 }
-                if (unitType2 == UnitTypeEnum.fabricator && this.aiController.credits > 2000.0d && iCountUnitsOfType < 5) {
+                if (unitType2 == UnitTypeEnum.fabricator && iCountUnitsOfType < 5
+                        && AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 1.2d)) {
                     if (iAssignTaskToUnitTypeOnCommand == 0) {
                         f2 = 0.11f;
                     } else {
                         f2 = 0.07f / ((0.2f * iAssignTaskToUnitTypeOnCommand) + iCountUnitsOfType);
                     }
                 }
-                if (unitType2 == UnitTypeEnum.AntiNukeLaucher && ((!gameEngine.isInGameOrLobby() || !gameEngine.networkEngine.roomSettings.noNukes) && this.aiController.credits > 2200.0d && iAssignTaskToUnitTypeOnCommand < 4)) {
+                if (unitType2 == UnitTypeEnum.AntiNukeLaucher && ((gameEngine == null || !gameEngine.isInGameOrLobby() || !gameEngine.networkEngine.roomSettings.noNukes)
+                        && AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 1.2d)
+                        && iAssignTaskToUnitTypeOnCommand < 4)) {
                     if (iAssignTaskToUnitTypeOnCommand == 0) {
                         f2 = 0.06f;
                     } else if (iCountUnitsOfType < 1) {
@@ -723,7 +826,7 @@ public class BaseZone extends AIStrategyNode {
                             } else if (Utility.getRandomIntInRange(0, 100) < 90) {
                                 int i3 = iCountUnitsOfType;
                                 if (i3 == 0) {
-                                    f2 = this.aiController.credits < 5000.0d ? 0.98f : 0.58f;
+                                    f2 = !AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 0.8d) ? 0.98f : 0.58f;
                                 }
                                 if (i3 == 1) {
                                     f2 = 0.55f;
@@ -741,7 +844,8 @@ public class BaseZone extends AIStrategyNode {
                         } else if (customUnitConfig2.isFactory) {
                             // 工厂：与 landFactory 分支同构；experimental 工厂取中间档，避免开局砸空家底
                             if (customUnitConfig2.experimental) {
-                                if (iAssignTaskToUnitTypeOnCommand == 0 && this.aiController.credits > 8000.0d) {
+                                if (iAssignTaskToUnitTypeOnCommand == 0
+                                        && AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 1.6d)) {
                                     f2 = 0.25f;
                                 }
                             } else if (iAssignTaskToUnitTypeOnCommand < 5 || iCountEnemyUnitsInRange == 0) {
@@ -793,13 +897,55 @@ public class BaseZone extends AIStrategyNode {
                         }
                     }
                 }
-                if (this.aiController.isHardOrAboveDifficulty() && unitType2 == UnitTypeEnum.experimentalLandFactory && this.aiController.credits > 15000.0d) {
+                if (this.aiController.isHardOrAboveDifficulty() && unitType2 == UnitTypeEnum.experimentalLandFactory
+                        && AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 2.0d)) {
                     if (iAssignTaskToUnitTypeOnCommand == 0) {
                         f2 = 0.04f;
                     }
-                    if (this.aiController.credits > 55000.0d && iAssignTaskToUnitTypeOnCommand == 1) {
+                    if (iAssignTaskToUnitTypeOnCommand == 1
+                            && AiEconomy.rwxHasBudgetFor(this.aiController, unitType2, 1, rwxBuilder, rwxTick, 3.0d)) {
                         f2 = 0.03f;
                     }
+                }
+                // RWX：0 造价的「空壳建筑」（模组里常见的占位单位，例如名字就叫「空气」）。
+                // 它没有产出、不能攻击，但造价为 0 会让 rwxPriorityMultiplier 给出满权重 1.0，
+                // 再叠加 [ai] 的 extraPriority 就长期排在真工厂前面，白占布局格和建造令。
+                // 保留第一个（可能是升级链/场景前置），之后不再重复造。
+                if (f2 > 0.0f && iCountUnitsOfType >= 1 && rwxIsInertFreeBuilding(unitType2)) {
+                    // 置 -1（而不是 0）：最终选择条件是 f2 > f，而 f 初值是 -1，
+                    // 0 分依然会被选中 —— 于是「已经有一个空气了」还每轮挑它，
+                    // 把唯一的建造令浪费在一个不产出的占位建筑上。
+                    f2 = -1.0f;
+                }
+                // RWX：海军/水面工厂自带高优先级——它不占基地陆地分区，少了会直接没有海上力量。
+                // 占领区没成型时不给这个加成，否则 AI 每轮都先挑一个造不了的海军工厂，
+                // 白白占掉这一轮的建造机会（实测海军工厂占 BUILD_FAILED 的 80%）。
+                if (f2 >= 0.0f && RWX_NAVAL_PRIORITY && RwxFactoryKind.isNaval(unitType2)
+                        && rwxNavalTerritoryReady()) {
+                    f2 += 0.35f;
+                }
+                // RWX：convertTo 能升级成建筑工厂/其它工厂的建筑加权——升级链是现成的产能，
+                // 优先造它才能在出兵之外补上工厂/建造者，避免一直堆兵营却盖不出厂。
+                if (f2 >= 0.0f && RwxFactoryKind.hasFactoryConversion(unitType2)) {
+                    f2 += RWX_FACTORY_CONVERSION_BONUS;
+                }
+                // RWX：按「通往敌方总部的道路」调整工厂权重——
+                // LAND 不通降陆军工厂，WATER 不通降海军工厂，两者都不通则加权空军工厂。
+                if (f2 >= 0.0f) {
+                    f2 *= rwxRouteWeight(unitType2);
+                }
+                // RWX：最终分数统一乘真实造价系数。自定义资源不足、builder 自身资源不足
+                // 都会在这里降权，而不是等实际扣费失败后再反复重试。
+                if (f2 >= 0.0f) {
+                    f2 *= AiEconomy.rwxPriorityMultiplier(this.aiController, unitType2, 1, rwxBuilder, rwxTick);
+                }
+                // RWX：最近建不出来的类型短期降权。
+                // 改成「按建造者自己的动作表选楼」之后，候选可能只剩 2~4 种；
+                // 其中 footprint 最大的那种如果在这个基地里放不下（dead-end / no-egress），
+                // 每轮都会因为分数最高被重新选中，AI 就卡在同一个放不下的楼上反复失败。
+                if (f2 >= 0.0f && unitType2 == this.rwxBuildFailType && gameEngine != null
+                        && gameEngine.gameTimeMillis - this.rwxBuildFailMs < RWX_BUILD_FAIL_COOLDOWN_MS) {
+                    f2 *= 0.2f;
                 }
                 if (f2 >= 0.0f && (f2 > f || Utility.randomFloatInRange(0.0f, 1.0f) < 0.01d)) {
                     f = f2;
@@ -808,6 +954,18 @@ public class BaseZone extends AIStrategyNode {
             }
         }
         this.lastFoundBuildingPriority = f;
+        // RWX：诊断——本轮候选到底来自谁的动作表。
+        // src=builder 表示只考虑了这个建造者自己能造的楼（正常）；
+        // src=zone 表示它一张动作表都没贡献，退回 zone 级并集（说明挑中的建造者什么都造不了）。
+        if (rwxBuildSrcLogs < 40 && rwxBuilder != null) {
+            rwxBuildSrcLogs++;
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_SRC builder="
+                    + rwxBuilder.r().getUnitTypeDescriptionShort()
+                    + " src=" + (rwxBuilderSet == null ? "zone" : "builder")
+                    + " types=" + (rwxBuilderSet == null ? -1 : rwxBuilderSet.size())
+                    + " cand=" + rwxCandN + " pass=" + rwxPassN
+                    + " pick=" + (unitType == null ? "-" : unitType.getUnitTypeDescriptionShort()));
+        }
         if (RWX_AI_STATS) {
             String strKey;
             if (unitType == null) {
@@ -825,6 +983,252 @@ public class BaseZone extends AIStrategyNode {
             }
         }
         return unitType;
+    }
+
+    /**
+     * 0 造价 + 无产出 + 不能攻击的「空壳建筑」。
+     *
+     * <p>模组里常有这类占位单位（实测有一型直接叫「空气」）。造价为 0 时
+     * {@link AiEconomy#rwxPriorityMultiplier} 会给出满权重 1.0，再叠加 {@code [ai]}
+     * 里的 extraPriority，得分就能压过真正的工厂，于是 AI 反复造它，
+     * 既占了布局格（cell），也把建造令浪费在没有任何作用的建筑上。
+     */
+    private static boolean rwxIsInertFreeBuilding(UnitType type) {
+        if (!(type instanceof CustomUnitConfig)) {
+            return false;
+        }
+        CustomUnitConfig c = (CustomUnitConfig) type;
+        if (c.canAttack || c.isFactory || c.p() || c.canRepairUnits || c.canRepairBuildings) {
+            return false;
+        }
+        UnitPrice price = type.u();
+        if (price == null || price.b() > 0) {
+            return false;
+        }
+        return RwxFactoryKind.roleOf(type) == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_TECH;
+    }
+
+    /* ---------------- 敌方总部路径可达性 → 工厂权重 ---------------- */
+
+    /**
+     * 路径不可达时的降权百分比（按百分比降权，不是直接乘一个分数）。
+     * 45 表示该工厂得分下降 45%，即乘 0.55。
+     */
+    private static final int RWX_ROUTE_PENALTY_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_ROUTE_PENALTY_PCT", 45, 0, 95);
+    /**
+     * 陆海都不通时空军工厂的加权百分比。60 表示得分提高 60%，即乘 1.60。
+     */
+    private static final int RWX_ROUTE_AIR_BONUS_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_ROUTE_AIR_BONUS_PCT", 60, 0, 200);
+    /** 由百分比换算出的实际乘数。 */
+    private static final float RWX_ROUTE_PENALTY = 1.0f - (RWX_ROUTE_PENALTY_PCT / 100.0f);
+    private static final float RWX_ROUTE_AIR_BONUS = 1.0f + (RWX_ROUTE_AIR_BONUS_PCT / 100.0f);
+    /** 连通组查询缓存：2 秒内复用，避免每帧扫全场找总部。 */
+    private static final long RWX_ROUTE_CACHE_MS = 2000L;
+    /**
+     * 环扫半径（格）。基地中心与总部中心常常落在建筑格、不可通行格上，直接拿中心点查连通组
+     * 会永远拿到 -1（例如总部在陆地上，WATER 组必然是 -1）。必须向外找最近的
+     * 「该移动类型可通行」格，再比较连通组。基地本身可能占 40 格见方，中心到海岸往往超过 20 格，
+     * 所以自身查询半径要足够大。
+     */
+    private static final int RWX_ROUTE_SCAN_TILES =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_ROUTE_SCAN", 32, 2, 96);
+    /** 敌方目标只做「逃出自身建筑足迹」的短扫，避免每 2 秒几百次大范围环扫。 */
+    private static final int RWX_ROUTE_TARGET_SCAN_TILES =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_ROUTE_TARGET_SCAN", 10, 1, 48);
+    /** 总部不可用时，最多再抽查多少个敌方建筑来判定可达性（控制每 2 秒的环扫开销）。 */
+    private static final int RWX_ROUTE_MAX_TARGETS =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_ROUTE_TARGETS", 24, 1, 200);
+
+    /** bit0 = 通往敌方总部的 LAND 路径可达；bit1 = WATER 路径可达。 */
+    private int rwxRouteBits = 3;
+    private long rwxRouteStamp = -1L;
+    private static int rwxRouteLogs = 0;
+
+    private int rwxRouteBits() {
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null) {
+            return 3;
+        }
+        long now = ge.gameTimeMillis;
+        if (this.rwxRouteStamp >= 0L && now - this.rwxRouteStamp < RWX_ROUTE_CACHE_MS) {
+            return this.rwxRouteBits;
+        }
+        this.rwxRouteStamp = now;
+        BaseUnit hq = rwxFindEnemyHQ();
+        if (hq == null) {
+            this.rwxRouteBits = 3;
+            return 3;
+        }
+        short landGroup = rwxNearestGroup(this.posX, this.posY, UnitMovementType.LAND,
+                RWX_ROUTE_SCAN_TILES);
+        short waterGroup = rwxNearestGroup(this.posX, this.posY, UnitMovementType.WATER,
+                RWX_ROUTE_SCAN_TILES);
+        // 总部自身也用大半径：敌方总部同样在自家建筑群内部，短扫取不到海岸线。
+        short hqLand = rwxNearestGroup(hq.posX, hq.posY, UnitMovementType.LAND,
+                RWX_ROUTE_SCAN_TILES);
+        short hqWater = rwxNearestGroup(hq.posX, hq.posY, UnitMovementType.WATER,
+                RWX_ROUTE_SCAN_TILES);
+        int bits = 0;
+        if (landGroup > 0 && hqLand == landGroup) {
+            bits |= 1;
+        }
+        if (waterGroup > 0 && hqWater == waterGroup) {
+            bits |= 2;
+        }
+        // 总部本身查不到对应连通组（总部在内陆 → WATER 必然 -1；总部未成形时可能退化到某个
+        // 任意敌方单位）时，再抽查敌方建筑：只要能摸到敌方任意一个基地建筑，就算这条路走得通。
+        if (bits != 3) {
+            if ((bits & 1) == 0 && landGroup > 0 && rwxReachesEnemyBy(UnitMovementType.LAND, landGroup)) {
+                bits |= 1;
+            }
+            if ((bits & 2) == 0 && waterGroup > 0 && rwxReachesEnemyBy(UnitMovementType.WATER, waterGroup)) {
+                bits |= 2;
+            }
+        }
+        this.rwxRouteBits = bits;
+        if (rwxRouteLogs < 24) {
+            rwxRouteLogs++;
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_ROUTE zone=" + this.strategyId
+                    + " land=" + ((bits & 1) != 0 ? 1 : 0)
+                    + " water=" + ((bits & 2) != 0 ? 1 : 0)
+                    + " g=" + landGroup + "/" + hqLand + "," + waterGroup + "/" + hqWater
+                    + " pen=" + RWX_ROUTE_PENALTY_PCT + "% air=+" + RWX_ROUTE_AIR_BONUS_PCT + "%"
+                    + " hq=" + hq.r().getUnitTypeDescriptionShort());
+        }
+        return bits;
+    }
+
+    /** 我方该连通组能否摸到任意一个敌方建筑（总部已单独查过，这里只补漏）。 */
+    private boolean rwxReachesEnemyBy(UnitMovementType mt, short myGroup) {
+        BaseUnit[] all = BaseUnit.bE.a();
+        int size = Math.min(BaseUnit.bE.size(), all == null ? 0 : all.length);
+        int scanned = 0;
+        for (int i = 0; i < size && scanned < RWX_ROUTE_MAX_TARGETS; i++) {
+            BaseUnit u = all[i];
+            if (u == null || u.isDead || !u.isAlive() || !RwxFactoryKind.rwxIsBuilding(u) || !rwxIsEnemyUnit(u)) {
+                continue;
+            }
+            scanned++;
+            if (rwxNearestGroup(u.posX, u.posY, mt, RWX_ROUTE_TARGET_SCAN_TILES) == myGroup) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 敌方单位（不同队色）。TEAM_ALL 一律不算敌方。 */
+    private boolean rwxIsEnemyUnit(BaseUnit u) {
+        return u != null && u.team != null && u.team != this.aiController && u.team.c(this.aiController);
+    }
+
+    /** 敌方总部：优先原版 commandCenter，其次敌方建筑，最后任意敌方单位。 */
+    private BaseUnit rwxFindEnemyHQ() {
+        BaseUnit[] all = BaseUnit.bE.a();
+        int size = Math.min(BaseUnit.bE.size(), all == null ? 0 : all.length);
+        BaseUnit best = null;
+        int bestScore = -1;
+        for (int i = 0; i < size; i++) {
+            BaseUnit u = all[i];
+            if (u == null || u.isDead || !u.isAlive() || u.team == null) {
+                continue;
+            }
+            if (u.team == this.aiController || !u.team.c(this.aiController)) {
+                continue;
+            }
+            int score;
+            if (u.r() == UnitTypeEnum.commandCenter) {
+                score = 100;
+            } else if (RwxFactoryKind.rwxIsBuilding(u)) {
+                score = 50;
+            } else {
+                score = 10;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = u;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 以 (x,y) 所在格为中心向外环扫，返回最近的「该移动类型可通行」格的连通组 id。
+     *
+     * <p>中心格本身可通行时直接返回，不产生额外开销。找不到返回 -1。
+     */
+    private short rwxNearestGroup(float x, float y, UnitMovementType mt, int maxRing) {
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null || ge.tileMap == null) {
+            return -1;
+        }
+        com.corrodinggames.rts.game.map.TileMap tm = ge.tileMap;
+        if (tm.tileWorldSizeX <= 0 || tm.tileWorldSizeY <= 0) {
+            return -1;
+        }
+        int cx = (int) (x * tm.tileScaleX);
+        int cy = (int) (y * tm.tileScaleY);
+        short g = rwxGroupAt(tm, cx, cy, mt);
+        if (g > 0) {
+            return g;
+        }
+        for (int r = 1; r <= maxRing; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int edge = r - Math.abs(dx);
+                if (edge == 0) {
+                    g = rwxGroupAt(tm, cx + dx, cy, mt);
+                    if (g > 0) {
+                        return g;
+                    }
+                } else {
+                    g = rwxGroupAt(tm, cx + dx, cy + edge, mt);
+                    if (g > 0) {
+                        return g;
+                    }
+                    g = rwxGroupAt(tm, cx + dx, cy - edge, mt);
+                    if (g > 0) {
+                        return g;
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    private short rwxGroupAt(com.corrodinggames.rts.game.map.TileMap tm, int tx, int ty, UnitMovementType mt) {
+        if (!tm.isInBounds(tx, ty)) {
+            return -1;
+        }
+        return GameViewUtils.b((tx + 0.5f) * tm.tileWorldSizeX, (ty + 0.5f) * tm.tileWorldSizeY, mt);
+    }
+
+    /** 按角色返回权重乘数：LAND 不通降陆军，WATER 不通降海军，两者都不通升空军。 */
+    private float rwxRouteWeight(UnitType type) {
+        int bits = rwxRouteBits();
+        boolean land = (bits & 1) != 0;
+        boolean water = (bits & 2) != 0;
+        if (land && water) {
+            return 1.0f;
+        }
+        int role = RwxFactoryKind.roleOf(type);
+        if (!land && !water) {
+            if (role == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_AIR_FACTORY) {
+                return RWX_ROUTE_AIR_BONUS;
+            }
+            if (role == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_PRODUCTION
+                    || role == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_NAVAL_FACTORY) {
+                return RWX_ROUTE_PENALTY;
+            }
+            return 1.0f;
+        }
+        if (!land && role == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_PRODUCTION) {
+            return RWX_ROUTE_PENALTY;
+        }
+        if (!water && role == io.github.rwx.ai.layout.BaseGridPlanner.ROLE_NAVAL_FACTORY) {
+            return RWX_ROUTE_PENALTY;
+        }
+        return 1.0f;
     }
 
     /* JADX INFO: renamed from: a */
@@ -939,8 +1343,14 @@ public class BaseZone extends AIStrategyNode {
             BaseUnit[] baseUnitArrA = this.aiController.rwxTeamUnits();
             int size = Math.min(this.aiController.rwxSnapSize, baseUnitArrA.length);
         io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, size);
+            // 建造令在途时不要把建造者拉去集结，否则它会丢下工地跑去攻击，建筑永远建不完。
+            boolean rwxBuilderBusy = this.rwxLastBuilder != null && this.rwxLastBuildOrderMs > 0L
+                    && gameEngine.gameTimeMillis - this.rwxLastBuildOrderMs < RWX_BUILD_ORDER_GRACE_MS;
             for (int i = 0; i < size; i++) {
                 BaseUnit baseUnit = baseUnitArrA[i];
+                if (rwxBuilderBusy && baseUnit == this.rwxLastBuilder) {
+                    continue;
+                }
                 if (baseUnit instanceof OrderableUnit) {
                     OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
                     if (baseUnit.team == this.aiController && this.aiController.canUnitEngageTarget(baseUnit, closestEnemyUnit) && this.aiController.isEligibleUnitForRandomSelection(orderableUnit) && orderableUnit.hasNoCurrentWaypoint()) {
@@ -1066,7 +1476,89 @@ public class BaseZone extends AIStrategyNode {
 
     /* JADX INFO: renamed from: y */
     private OrderableUnit findAvailableBuilder() {
-        return findAvailableBuilderForUnitType(null);
+        // RWX：轮转挑建造者。
+        // 旧实现走 findBuilderForUnitType(null)，pointF==null 时它返回"第一个满足条件的"，
+        // 于是同一个建造者永远被选中 —— 如果它是个只会造炮塔的建筑工厂，
+        // 陆军工厂/海军工厂就永远轮不到，AI 表现成"有建造者但什么都不盖"。
+        // 现在从 rwxBuilderRR 开始环形扫，每个建造者都有机会当"本轮主建造者"，
+        // 再由 getBestBuildingToBuild 按它<em>自己的动作表</em>选楼。
+        BaseUnit[] units = this.aiController.rwxTeamUnits();
+        int size = Math.min(this.aiController.rwxSnapSize, units.length);
+        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, size);
+        if (size <= 0) {
+            return null;
+        }
+        int start = this.rwxBuilderRR % size;
+        this.rwxBuilderRR++;
+        this.lastTimeBuilt = 0;
+        for (int k = 0; k < size; k++) {
+            int i = (start + k) % size;
+            BaseUnit baseUnit = units[i];
+            if (baseUnit == null || baseUnit.isDead || !baseUnit.isAlive() || baseUnit.team != this.aiController) {
+                continue;
+            }
+            if (baseUnit.transportContainer != null) {
+                continue;
+            }
+            if (!(baseUnit instanceof OrderableUnit) || !rwxIsBuilderCapable(baseUnit)) {
+                continue;
+            }
+            if (!(countUnitsForStrategy(baseUnit) || isUnitInside(baseUnit))) {
+                continue;
+            }
+            OrderableUnit ou = (OrderableUnit) baseUnit;
+            // RWX：名义建造者 ≠ 会建造。模组里有「选择专精迷你」这类单位，
+            // useAsBuilder 为真、却被当成建造者选中，动作表里一条建造动作都没有，
+            // 于是 AI 每轮都挑它、每轮都挑不出楼（日志 src=zone types=-1 pick=-）。
+            // 这里按动作表把它筛掉，轮转才有机会走到真正的工厂/建造车。
+            if (!rwxHasAnyBuildAction(ou)) {
+                continue;
+            }
+            if (!AIUnitActionUtils.isIdleOrReclaiming(ou)) {
+                continue;
+            }
+            this.lastTimeBuilt++;
+            return ou;
+        }
+        return null;
+    }
+
+    private int rwxBuilderRR = 0;
+
+    /** 最近一次「选出来了但没建成」的建筑类型与时间，用于短期降权。 */
+    private UnitType rwxBuildFailType = null;
+    private long rwxBuildFailMs = 0L;
+    private static final long RWX_BUILD_FAIL_COOLDOWN_MS = 20000L;
+
+    /** 记录一次建造失败，让这一型在接下来 20 秒内被压低权重。 */
+    private void rwxNoteBuildFail(UnitType t) {
+        if (t == null) {
+            return;
+        }
+        this.rwxBuildFailType = t;
+        GameEngine ge = GameEngine.getInstance();
+        this.rwxBuildFailMs = ge == null ? 0L : ge.gameTimeMillis;
+    }
+
+    /**
+     * 这个单位自己的动作表里有没有「建造建筑」的动作。
+     *
+     * <p>只看动作存在性，不看能不能立刻付得起 —— 钱不够也是建造者，
+     * 只是这一轮选不上而已。{@code useAsBuilder} 单独为真不算数。
+     */
+    private static boolean rwxHasAnyBuildAction(OrderableUnit ou) {
+        ArrayList actions = ou.getAvailableActions();
+        if (actions == null) {
+            return false;
+        }
+        for (Object o : actions) {
+            AbstractUnitAction action = (AbstractUnitAction) o;
+            UnitType t = action.getAttachedUnitType();
+            if (t != null && t.isBuildingUnit()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int rwxDiagCounter = 0;
@@ -1192,54 +1684,331 @@ public class BaseZone extends AIStrategyNode {
     }
 
     /* JADX INFO: renamed from: g */
+    /** 同一时刻只允许一栋楼在施工：上一栋没盖完就不再下单。 */
+    private static final boolean RWX_SERIAL_BUILD =
+            io.github.rwx.probe.RwxFlags.isOnDefault("RWX_AI_SERIAL_BUILD", true);
+    /** 建造者死在半路上等兜底超时，避免 AI 永久停工。30 秒足够盖完大多数模组建筑。 */
+    private static final long RWX_SERIAL_TIMEOUT_MS =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_SERIAL_TIMEOUT", 30000, 5000, 600000);
+    private long rwxSerialWaitSince = -1L;
+    /**
+     * 超时后进入"放行"状态：只要还有未完工建筑就继续建，不再每帧重新计时。
+     * 旧实现超时后把 rwxSerialWaitSince 清空，下一帧又从头等 90 秒，
+     * 实际效果是每 90 秒才允许下一次建造尝试，AI 看起来像"基本不建造"。
+     */
+    private boolean rwxSerialTimedOut = false;
+    /**
+     * 最近一次成功下发建造令的时间。建筑蓝图出现前，场上还没有 buildProgress&lt;1 的
+     * BaseBuilding，串行判定看不到"正在建"，于是每隔几秒又下一道新命令，
+     * 把移动建造者的目标反复重置——表现就是"建筑永远建不完"。
+     * 这段时间内把建造令视为在途，等建造者走到工地、蓝图出现。
+     */
+    private static final long RWX_BUILD_ORDER_GRACE_MS =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_BUILD_ORDER_GRACE", 20000, 3000, 120000);
+    private long rwxLastBuildOrderMs = -1L;
+    /** 最近一次拿到建造令的建造者：在途窗口内不把它拉去集结/攻击。 */
+    private OrderableUnit rwxLastBuilder = null;
+    private static int rwxSerialLogs = 0;
+
+    /**
+     * 队伍里还有未完工建筑时，本轮不下新的建造令。
+     * 施工中的建筑（buildProgress < 1）本身也算，蓝图排队没开工的也算。
+     */
+    private boolean rwxWaitForCurrentBuild() {
+        if (!RWX_SERIAL_BUILD) {
+            return false;
+        }
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null) {
+            return false;
+        }
+        boolean pending = false;
+        BaseUnit[] arr = this.aiController.rwxTeamUnits();
+        int size = Math.min(this.aiController.rwxSnapSize, arr == null ? 0 : arr.length);
+        for (int i = 0; i < size; i++) {
+            BaseUnit u = arr[i];
+            if (u != null && u.team == this.aiController && u.isAlive() && !u.isDead
+                    && u.buildProgress < 1.0f && RwxFactoryKind.rwxIsBuilding(u)) {
+                pending = true;
+                break;
+            }
+        }
+        long now = ge.gameTimeMillis;
+        if (pending) {
+            // 建筑已经出现在场上，蓝图窗口不再需要，避免建完后白等一段 grace。
+            this.rwxLastBuildOrderMs = -1L;
+        } else if (this.rwxLastBuildOrderMs > 0L
+                && now - this.rwxLastBuildOrderMs < RWX_BUILD_ORDER_GRACE_MS) {
+            // 命令已下发但建筑还没生成：建造者可能还在路上。此时也算"在途"，
+            // 否则下一轮 AI 会再下一道建造令，把移动建造者的目标重置掉。
+            pending = true;
+        }
+        if (!pending) {
+            this.rwxSerialWaitSince = -1L;
+            this.rwxSerialTimedOut = false;
+            return false;
+        }
+        if (this.rwxSerialTimedOut) {
+            // 已经判定卡死：后续每帧都放行，直到那栋楼完工/消失。
+            return false;
+        }
+        if (this.rwxSerialWaitSince < 0L) {
+            this.rwxSerialWaitSince = now;
+        }
+        if (now - this.rwxSerialWaitSince > RWX_SERIAL_TIMEOUT_MS) {
+            if (rwxSerialLogs < 12) {
+                rwxSerialLogs++;
+                io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_SERIAL timeout zone=" + this.strategyId
+                        + " waited=" + (now - this.rwxSerialWaitSince) + "ms");
+            }
+            this.rwxSerialTimedOut = true;
+            return false;
+        }
+        return true;
+    }
+
     private boolean tryBuildUnit(UnitType unitType) {
-        PointF pointFE;
-        OrderableUnit orderableUnitA;
+        // RWX：一栋盖完再开下一栋，避免同时铺一堆蓝图互相抢路
+        if (rwxWaitForCurrentBuild()) {
+            return false;
+        }
         this.lastBuiltUnitType = unitType;
         this.lastBuiltCustomUnit = null;
         this.lastBuiltCustomUnit2 = null;
         GameEngine gameEngine = GameEngine.getInstance();
-        if (unitType.p()) {
-            pointFE = findClosestResource();
-        } else {
-            pointFE = findBuildLocation(unitType);
-        }
-        if (pointFE == null || (orderableUnitA = findBuilderForUnitType(unitType, pointFE, false)) == null) {
+        // RWX：海军工厂的占领区门槛（区内己方/友方建筑 ≥5）没成型时直接跳过。
+        // 以前这里会让它掉进 findBuildLocation → null → 兜底落点 → 放不下 → BUILD_FAILED，
+        // 每 tick 刷一条，实测占了整份日志的 74%。
+        if (RwxFactoryKind.isNaval(unitType) && !rwxNavalTerritoryReady()) {
+            rwxLogBuildStage(unitType, "naval-territory-not-ready", null, null);
             return false;
         }
-        if (unitType == UnitTypeEnum.seaFactory) {
-            int iC = GameViewUtils.c(pointFE.x, pointFE.y, UnitMovementType.WATER);
-            this.aiController.getClass();
-            if (iC < 3000) {
+        // RWX：建造令可能被落点校验拒发（落点不在建造者同一个陆上连通组 / 落点周围有敌方密集部队）。
+        // 老实现拒发后这里照样 return true：AI 以为「已经开工」，defensiveScore 不回退、
+        // 也永远不会换个落点重试——表现就是「AI 只出兵、不盖建筑，钱一直花到光」。
+        // 现在被拒发就换落点重试；连续失败后在建造者旁边兜底落点
+        //（紧邻建造者 ⇒ 必然与建造者同一个陆上连通组 ⇒ 能过落点校验）。
+        for (int attempt = 0; attempt < 3; attempt++) {
+            PointF pointFE;
+            if (unitType.p()) {
+                pointFE = findClosestResource();
+            } else {
+                pointFE = findBuildLocation(unitType);
+            }
+            if (pointFE == null) {
+                if (unitType.p()) {
+                    // 只能建在资源点上的建筑（矿场一类），地图上没有资源点时永远放不下：
+                    // 兜底落点也过不了 canBuildingBePlacedAt，只会白刷一条 BUILD_FAILED。
+                    rwxLogBuildStage(unitType, "no-resource", null, null);
+                    return false;
+                }
+                rwxLogBuildStage(unitType, this instanceof AIStrategyNode
+                                && ((AIStrategyNode) this).rwxLastGridAuditRejected()
+                                ? "no-location-audit-rejected" : "no-location",
+                        null, null);
+                break;
+            }
+            // RWX：固定建造者网格给出的落点，是按那个建造者的建造半径算出来的，
+            // 换人（尤其换成够不着该点的移动建造者）会被引擎按距离拒发 —— 优先用它。
+            OrderableUnit orderableUnitA = this.rwxFixedBuilderForLocation;
+            if (orderableUnitA != null
+                    && (orderableUnitA.isDead || !orderableUnitA.isAlive()
+                    || !orderableUnitA.canUseActionForUnitType(unitType, true))) {
+                orderableUnitA = null;
+            }
+            if (orderableUnitA == null) {
+                orderableUnitA = findBuilderForUnitType(unitType, pointFE, false);
+            }
+            if (orderableUnitA == null) {
+                rwxLogBuildStage(unitType, "no-builder", pointFE, null);
+                break;
+            }
+            if (unitType == UnitTypeEnum.seaFactory) {
+                int iC = GameViewUtils.c(pointFE.x, pointFE.y, UnitMovementType.WATER);
+                this.aiController.getClass();
+                if (iC < 3000) {
+                    rwxLogBuildStage(unitType, "no-water", pointFE, orderableUnitA);
+                    break;
+                }
+            }
+            int queueSize = 1;
+            AbstractUnitAction abstractUnitActionFindActionForUnitType = orderableUnitA.findActionForUnitType(unitType, true);
+            if (abstractUnitActionFindActionForUnitType == null) {
+                GameEngine.logColored("buildBuilding: could not find getBuildUnitAction for builder this shouldn't happen:" + unitType.getUnitTypeDescriptionShort());
                 return false;
             }
-        }
-        int queueSize = 1;
-        AbstractUnitAction abstractUnitActionFindActionForUnitType = orderableUnitA.findActionForUnitType(unitType, true);
-        if (abstractUnitActionFindActionForUnitType != null) {
             queueSize = abstractUnitActionFindActionForUnitType.getQueueSize();
-        } else {
-            GameEngine.logColored("buildBuilding: could not find getBuildUnitAction for builder this shouldn't happen:" + unitType.getUnitTypeDescriptionShort());
-        }
-        if (!abstractUnitActionFindActionForUnitType.b(orderableUnitA) || !abstractUnitActionFindActionForUnitType.canAfford((BaseUnit) orderableUnitA, false)) {
-            if (!this.aiController.isPathPossibleBetweenPoints(abstractUnitActionFindActionForUnitType.getPrice(), orderableUnitA)) {
-                this.lastBuiltCustomUnit = abstractUnitActionFindActionForUnitType.getPrice();
-                this.lastBuiltCustomUnit2 = this.lastBuiltCustomUnit.i(orderableUnitA);
+            if (!abstractUnitActionFindActionForUnitType.b(orderableUnitA) || !abstractUnitActionFindActionForUnitType.canAfford((BaseUnit) orderableUnitA, false)) {
+                rwxLogBuildStage(unitType, "action-unavailable", pointFE, orderableUnitA);
+                if (!this.aiController.isPathPossibleBetweenPoints(abstractUnitActionFindActionForUnitType.getPrice(), orderableUnitA)) {
+                    this.lastBuiltCustomUnit = abstractUnitActionFindActionForUnitType.getPrice();
+                    this.lastBuiltCustomUnit2 = this.lastBuiltCustomUnit.i(orderableUnitA);
+                    return true;
+                }
                 return true;
             }
+            if (abstractUnitActionFindActionForUnitType.usesActionTarget()) {
+                Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this.aiController);
+                commandNewCommandForTeam.addUnitToCommand(orderableUnitA);
+                commandNewCommandForTeam.setActionTarget(abstractUnitActionFindActionForUnitType.getActionId(), pointFE, (BaseUnit) null);
+                this.rwxLastBuildOrderMs = gameEngine.gameTimeMillis;
+                this.rwxLastBuilder = orderableUnitA;
+                return true;
+            }
+            Command commandNewCommandForTeam2 = gameEngine.commandController.newCommandForTeam(this.aiController);
+            commandNewCommandForTeam2.addUnitToCommand(orderableUnitA);
+            commandNewCommandForTeam2.setBuildTarget(pointFE.x, pointFE.y, unitType, queueSize);
+            if (commandNewCommandForTeam2.rwxBuildRefused) {
+                // RWX：落点被拒发——记一笔，换个落点继续试（别让 AI 以为已经盖上了）。
+                // 被拒的命令要从待执行队列里摘掉，否则它会空转进 replay。
+                gameEngine.commandController.cancelPendingCommand(commandNewCommandForTeam2);
+                rwxBuildRefusedCount++;
+                rwxLogBuildRefused(unitType, orderableUnitA, pointFE);
+                continue;
+            }
+            this.rwxLastBuildOrderMs = gameEngine.gameTimeMillis;
+            this.rwxLastBuilder = orderableUnitA;
+            io.github.rwx.probe.RwxProbe.buildingBuilt(this.aiController, unitType, gameEngine.currentTick);
             return true;
         }
-        if (abstractUnitActionFindActionForUnitType.usesActionTarget()) {
-            Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this.aiController);
-            commandNewCommandForTeam.addUnitToCommand(orderableUnitA);
-            commandNewCommandForTeam.setActionTarget(abstractUnitActionFindActionForUnitType.getActionId(), pointFE, (BaseUnit) null);
-            return true;
+        // RWX：兜底——在建造者旁边落子。
+        return tryBuildUnitNextToBuilder(unitType);
+    }
+
+    // RWX：AI 建造令被拒发的累计次数与日志限流
+    private static int rwxBuildRefusedCount = 0;
+    private static int rwxBuildRefusedLogCount = 0;
+
+    /** RWX：建造令被拒发的累计次数（诊断用）。 */
+    public static int rwxBuildRefusedTotal() {
+        return rwxBuildRefusedCount;
+    }
+
+    private static int rwxBuildStageLogCount = 0;
+    private static int rwxBuildFailedLogCount = 0;
+    private static int rwxBuildSrcLogs = 0;
+
+    /**
+     * RWX：建造失败必须有明确阶段，否则日志里只有 RWX_AI_BUILD_FAILED refused=N，
+     * 分不清是"网格被审计拒了"、"没建造者"、"钱不够"还是"兜底也放不下"。
+     */
+    private void rwxLogBuildStage(UnitType unitType, String stage, PointF pointFE, OrderableUnit builder) {
+        if (rwxBuildStageLogCount++ >= 60) {
+            return;
         }
-        Command commandNewCommandForTeam2 = gameEngine.commandController.newCommandForTeam(this.aiController);
-        commandNewCommandForTeam2.addUnitToCommand(orderableUnitA);
-        commandNewCommandForTeam2.setBuildTarget(pointFE.x, pointFE.y, unitType, queueSize);
-        io.github.rwx.probe.RwxProbe.buildingBuilt(this.aiController, unitType, gameEngine.currentTick);
-        return true;
+        String loc = pointFE == null ? "-" : ((int) pointFE.x) + "," + ((int) pointFE.y);
+        String who = builder == null ? "-" : builder.r().getUnitTypeDescriptionShort();
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_STAGE type="
+                + unitType.getUnitTypeDescriptionShort() + " stage=" + stage
+                + " loc=" + loc + " builder=" + who + " refused=" + rwxBuildRefusedCount);
+    }
+
+    private void rwxLogBuildRefused(UnitType unitType, OrderableUnit builder, PointF pointFE) {
+        if (rwxBuildRefusedLogCount++ >= 12) {
+            return;
+        }
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_REFUSED type=" + unitType.getUnitTypeDescriptionShort()
+                + " builder=" + builder.r().getUnitTypeDescriptionShort()
+                + " loc=" + (int) pointFE.x + "," + (int) pointFE.y
+                + " from=" + (int) builder.posX + "," + (int) builder.posY
+                + " total=" + rwxBuildRefusedCount);
+    }
+
+    /**
+     * RWX：兜底落点——在建造者旁边找一个能放下的位置。
+     *
+     * <p>为什么必须有兜底：建造落点校验用的是「落点与建造者是否同一个陆上连通组」。
+     * AI 的建造落点是在整个 zone 半径里随机取的，而 zone 常常跨水跨山，
+     * 于是绝大多数随机落点都会被判成「不可达」而拒发。紧邻建造者的格子必然同组，
+     * 所以在建造者身边落子一定能过校验。
+     */
+    private boolean tryBuildUnitNextToBuilder(UnitType unitType) {
+        GameEngine gameEngine = GameEngine.getInstance();
+        OrderableUnit builder = findBuilderForUnitType(unitType, null, false);
+        if (builder == null) {
+            rwxLogBuildStage(unitType, "fallback-no-builder", null, null);
+            return false;
+        }
+        AbstractUnitAction action = builder.findActionForUnitType(unitType, true);
+        if (action == null) {
+            rwxLogBuildStage(unitType, "fallback-no-action", null, builder);
+            return false;
+        }
+        if (!action.b(builder) || !action.canAfford((BaseUnit) builder, false)) {
+            rwxLogBuildStage(unitType, "fallback-action-unavailable", null, builder);
+            return false;
+        }
+        int queueSize = action.getQueueSize();
+        // RWX：旧兜底半径写死 80..260 世界单位，对 footprint=7 的工厂根本转不开；
+        // 海军工厂还要单独找水面，不能拿陆地建造者的坐标当落点。
+        int fw = 2;
+        int fh = 2;
+        BaseUnit proto = BaseUnit.getPrototypeForUnitType(unitType);
+        if (proto != null && proto.cd() != null) {
+            io.github.rwx.geometry.Rect rect = proto.cd();
+            fw = Math.max(1, Math.abs(rect.c - rect.a) + 1);
+            fh = Math.max(1, Math.abs(rect.d - rect.b) + 1);
+        }
+        float tileW = gameEngine.tileMap.tileWorldSizeX;
+        float tileH = gameEngine.tileMap.tileWorldSizeY;
+        float span = Math.max(fw * tileW, fh * tileH);
+        float[] radii = new float[]{Math.max(90.0f, span), span * 1.8f, span * 3.0f, span * 5.0f};
+        // RWX：建筑型（固定）建造者不能移动，兜底半径必须压在它自己的建造范围内，
+        // 否则"围着建造者转一圈"全在射程外，命令必被引擎拒发。
+        if (AIStrategyNode.rwxIsFixedBuilder(builder)) {
+            float maxRange = builder.f(unitType);
+            if (maxRange > 0.0f) {
+                float base = Math.max(20.0f, maxRange);
+                radii = new float[]{base * 0.3f, base * 0.55f, base * 0.8f, base * 0.95f};
+            }
+        }
+        boolean naval = unitType == UnitTypeEnum.seaFactory || RwxFactoryKind.isNaval(unitType);
+        com.corrodinggames.rts.game.units.UnitMovementType movement = naval
+                ? com.corrodinggames.rts.game.units.UnitMovementType.WATER
+                : com.corrodinggames.rts.game.units.UnitMovementType.LAND;
+        int steps = 16;
+        for (int r = 0; r < radii.length; r++) {
+            for (int s = 0; s < steps; s++) {
+                double ang = (Math.PI * 2.0d * s) / steps;
+                float x = builder.posX + (float) (Math.cos(ang) * radii[r]);
+                float y = builder.posY + (float) (Math.sin(ang) * radii[r]);
+                if (!BaseBuilding.canBuildingBePlacedAt(unitType, x, y, this.aiController)) {
+                    continue;
+                }
+                if (naval && GameViewUtils.c(x, y, com.corrodinggames.rts.game.units.UnitMovementType.WATER) < 3000) {
+                    continue;
+                }
+                // RWX：兜底落点也要过寻路审计，否则它会绕过区块规划直接堵住路口。
+                // 这里必须审计候选自身 (x,y) 转成的格子；旧代码审计的是鼠标光标格子
+                // tileMap.cursorTileX/Y，与候选无关，导致兜底要么全被拒、要么真的堵路。
+                int rwxTx = (int) (x / tileW);
+                int rwxTy = (int) (y / tileH);
+                if (!rwxAuditPlacementAt(unitType, rwxTx, rwxTy, null, movement)) {
+                    continue;
+                }
+                Command cmd = gameEngine.commandController.newCommandForTeam(this.aiController);
+                cmd.addUnitToCommand(builder);
+                cmd.setBuildTarget(x, y, unitType, queueSize);
+                if (cmd.rwxBuildRefused) {
+                    gameEngine.commandController.cancelPendingCommand(cmd);
+                    rwxBuildRefusedCount++;
+                    continue;
+                }
+                this.rwxLastBuildOrderMs = gameEngine.gameTimeMillis;
+                this.rwxLastBuilder = builder;
+                io.github.rwx.probe.RwxProbe.buildingBuilt(this.aiController, unitType, gameEngine.currentTick);
+                return true;
+            }
+        }
+        rwxLogBuildStage(unitType, "fallback-no-place", null, builder);
+        // RWX：这一行以前完全没限流，一局能刷两万多条（实测占整份日志 74%），
+        // 既是 I/O 噪声也是掉帧源。真正的诊断靠上面的 BUILD_STAGE（已限流 60 条）。
+        if (rwxBuildFailedLogCount++ < 40) {
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_FAILED type=" + unitType.getUnitTypeDescriptionShort()
+                    + " builder=" + builder.r().getUnitTypeDescriptionShort()
+                    + " refused=" + rwxBuildRefusedCount);
+        }
+        return false;
     }
 
     /* JADX INFO: renamed from: z */
@@ -1542,6 +2311,79 @@ public class BaseZone extends AIStrategyNode {
         }
     }
 
+    /* RWX：AI 回收保护。原版挑回收目标时没有任何队伍 / 血量 / 用途判断，只要目标
+     * resourceRate>0 且在基地范围内，就可能被自己的采集者拆掉换钱。模组一旦给建筑、
+     * 建造者配上 resourceRate，AI 就会连满血的关键建筑一起拆。这里补上筛选：
+     *   - 敌方 / 中立资源点：照常回收（这是 AI 的正常采集行为）
+     *   - 自家单位：只允许回收「已建成 + 非建造者 + 非生产/采集者 + 残血」的
+     * 关掉：RWX_AI_RECLAIM_GUARD=0（环境变量或 rwx-flags.txt）
+     * 残血阈值：RWX_AI_RECLAIM_OWN_HP=0.5（占最大血量比例，1 表示只要掉血就能拆）
+     */
+    static final boolean RWX_AI_RECLAIM_GUARD = !"0".equals(
+            io.github.rwx.probe.RwxFlags.resolve("RWX_AI_RECLAIM_GUARD", "RWX_AI_RECLAIM_GUARD", "rwx.ai.reclaimGuard", "1"));
+
+    static final float RWX_AI_RECLAIM_OWN_HEALTH_RATIO = rwxReclaimHealthRatio();
+
+    private static float rwxReclaimHealthRatio() {
+        String raw = io.github.rwx.probe.RwxFlags.resolve("RWX_AI_RECLAIM_OWN_HP", "RWX_AI_RECLAIM_OWN_HP", "rwx.ai.reclaimOwnHealthRatio", "0.5");
+        try {
+            float value = Float.parseFloat(raw.trim());
+            if (value < 0.0f) {
+                return 0.0f;
+            }
+            return value > 1.0f ? 1.0f : value;
+        } catch (RuntimeException ignored) {
+            return 0.5f;
+        }
+    }
+
+    private static int rwxReclaimGuardLogs = 0;
+
+    private static void rwxLogReclaimReject(BaseUnit baseUnit, String reason) {
+        if (rwxReclaimGuardLogs >= 20) {
+            return;
+        }
+        rwxReclaimGuardLogs++;
+        float ratio = baseUnit.maxHealth > 0.0f ? baseUnit.currentHealth / baseUnit.maxHealth : -1.0f;
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_RECLAIM skip " + reason + " unit=" + baseUnit.r()
+                + " hp=" + ratio + " buildProgress=" + baseUnit.buildProgress + " canBuild=" + baseUnit.bJ());
+    }
+
+    /** RWX：这个单位能不能被 AI 的采集者当作回收目标。 */
+    public boolean isSafeAiReclaimTarget(BaseUnit baseUnit) {
+        if (baseUnit == null || baseUnit.isDead || !baseUnit.isAlive()) {
+            return false;
+        }
+        if (!RWX_AI_RECLAIM_GUARD) {
+            return true;
+        }
+        if (baseUnit.team != this.aiController) {
+            return true;
+        }
+        if (baseUnit.buildProgress < 1.0f) {
+            rwxLogReclaimReject(baseUnit, "own-underConstruction");
+            return false;
+        }
+        if (baseUnit.bJ()) {
+            rwxLogReclaimReject(baseUnit, "own-builder");
+            return false;
+        }
+        UnitType unitType = baseUnit.r();
+        if (unitType != null && (unitType.m() || unitType.n())) {
+            rwxLogReclaimReject(baseUnit, "own-economy");
+            return false;
+        }
+        if (baseUnit.maxHealth <= 0.0f) {
+            rwxLogReclaimReject(baseUnit, "own-noHealthInfo");
+            return false;
+        }
+        if (baseUnit.currentHealth >= baseUnit.maxHealth * RWX_AI_RECLAIM_OWN_HEALTH_RATIO) {
+            rwxLogReclaimReject(baseUnit, "own-tooHealthy");
+            return false;
+        }
+        return true;
+    }
+
     /* JADX INFO: renamed from: o */
     public void sendHarvesterToReclaim() {
         BaseUnit baseUnitR;
@@ -1568,8 +2410,12 @@ public class BaseZone extends AIStrategyNode {
             for (int i = 0; i < size; i++) {
                 BaseUnit baseUnit = baseUnitArrA[i];
                 if (baseUnit.team == this.aiController && countUnitsForStrategy(baseUnit) && baseUnit.transportContainer == null && baseUnit.r().n() && (baseUnit instanceof OrderableUnit) && this.aiController.isEligibleUnitForRandomSelection(baseUnit) && Utility.randomFloatInRange(0.0f, 1.0f) <= 0.3d && (currentWaypoint = (orderableUnit = (OrderableUnit) baseUnit).getCurrentWaypoint()) != null && currentWaypoint.getCommandType() == UnitCommandType.reclaim && (targetUnit = currentWaypoint.getTargetUnit()) != null && targetUnit.getResourceRate() > 0.0f && !this.lastBuiltCustomUnit2.c(targetUnit.getBuildPrice())) {
-                    issueReclaimCommand(orderableUnit, getRandomBuilding());
-                    return;
+                    // RWX：改派目标也要过回收保护；没挑到安全目标就保持原目标，别发空命令
+                    BaseUnit rwxBetterTarget = getRandomBuilding();
+                    if (rwxBetterTarget != null) {
+                        issueReclaimCommand(orderableUnit, rwxBetterTarget);
+                        return;
+                    }
                 }
             }
         }
@@ -1577,18 +2423,32 @@ public class BaseZone extends AIStrategyNode {
 
     /* JADX INFO: renamed from: r */
     public BaseUnit getRandomBuilding() {
+        if (this.buildingsInZone.size() == 0) {
+            return null;
+        }
         BaseUnit baseUnit = null;
         for (int i = 0; i < 20; i++) {
             baseUnit = this.buildingsInZone.get(Utility.getRandomIntInRange(0, this.buildingsInZone.size() - 1));
-            if (baseUnit == null || this.lastBuiltCustomUnit2 == null || this.lastBuiltCustomUnit2.c(baseUnit.getBuildPrice())) {
+            // RWX：跳过自家满血 / 建造者 / 生产 / 采集者等不该拆的目标
+            if (!isSafeAiReclaimTarget(baseUnit)) {
+                continue;
+            }
+            if (this.lastBuiltCustomUnit2 == null || this.lastBuiltCustomUnit2.c(baseUnit.getBuildPrice())) {
                 break;
             }
+        }
+        if (!isSafeAiReclaimTarget(baseUnit)) {
+            return null;
         }
         return baseUnit;
     }
 
     /* JADX INFO: renamed from: a */
     public void issueReclaimCommand(OrderableUnit orderableUnit, BaseUnit baseUnit) {
+        // RWX：最后一道闸——任何路径都不许把自家满血资产交给回收命令
+        if (orderableUnit == null || !isSafeAiReclaimTarget(baseUnit)) {
+            return;
+        }
         GameEngine gameEngine = GameEngine.getInstance();
         if (orderableUnit.g(baseUnit, true)) {
             Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this.aiController);
@@ -1737,9 +2597,16 @@ public class BaseZone extends AIStrategyNode {
         this.buildingsInZone.clear();
         for (Object o : getUnitsInZoneIterator()) {
             BaseUnit baseUnit = (BaseUnit) o;
-            if ((baseUnit.getResourceRate() > 0.0f || rwxIsBuilderCapable(baseUnit)) && isUnitInside(baseUnit)) {
+            if (baseUnit.getResourceRate() > 0.0f && isUnitInside(baseUnit)) {
+                // 原版语义：buildingsInZone 是「回收目标候选池」（只有带 resourceRate 的资源点）。
+                // 这个池子会被 getRandomBuilding() 直接拿去发回收命令，绝不能混进自家单位。
                 this.isPrimary = true;
                 this.buildingsInZone.add(baseUnit);
+            } else if (rwxIsBuilderCapable(baseUnit) && isUnitInside(baseUnit)) {
+                // RWX：纯建筑型基地（MC 这类）自己产 0 资源，isPrimary 会永远 false、整块建造逻辑被跳过。
+                // 所以「能承担建造的单位」只提升 isPrimary，不进回收池——之前塞进 buildingsInZone
+                // 的后果是 AI 把自家建造者当成回收目标拆掉。
+                this.isPrimary = true;
             }
         }
         this.unitTypesInZone.clear();
@@ -1805,9 +2672,12 @@ public class BaseZone extends AIStrategyNode {
             // RWX：primary 原来只认「产资源的单位」。纯建筑型基地（MC 这类）自己产 0 资源，
             // 于是 isPrimary 永远 false，updateZone 里整块建造逻辑被跳过。
             // 现在「能承担建造的单位」也算 primary——能源/建筑都不靠硬编码名字判断。
-            if ((baseUnit.getResourceRate() > 0.0f || rwxIsBuilderCapable(baseUnit)) && isUnitInside(baseUnit)) {
+            // 注意：这类单位只抬 isPrimary，不进 buildingsInZone（那是回收目标池）。
+            if (baseUnit.getResourceRate() > 0.0f && isUnitInside(baseUnit)) {
                 this.isPrimary = true;
                 this.buildingsInZone.add(baseUnit);
+            } else if (rwxIsBuilderCapable(baseUnit) && isUnitInside(baseUnit)) {
+                this.isPrimary = true;
             }
         }
         // RWX：refreshUnitCounts：谓词要求 team == aiController，走本队快照
@@ -1885,15 +2755,24 @@ public class BaseZone extends AIStrategyNode {
             OrderableUnit rwxBuilder = null;
             { long t0 = io.github.rwx.probe.RwxPerf.now(); rwxBuilder = findAvailableBuilder(); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_FAB, t0); }
             UnitType rwxBestB = null;
-            if (rwxBuilder != null) { long t0 = io.github.rwx.probe.RwxPerf.now(); rwxBestB = getBestBuildingToBuild(); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_GBB, t0); }
-            if (rwxBestB != null && ((this.lastFoundBuildingPriority > 0.8d || this.aiController.hasCredits(1300.0d)) && ((this.lastFoundBuildingPriority > 0.4d || this.aiController.hasCredits(1700.0d)) && ((this.lastFoundBuildingPriority > 0.2d || this.aiController.hasCredits(2100.0d)) && ((this.lastFoundBuildingPriority > 0.1d || this.aiController.hasCredits(2800.0d)) && ((this.lastFoundBuildingPriority > 0.05d || this.aiController.hasCredits(3100.0d)) && (this.lastFoundBuildingPriority > 0.01d || this.aiController.hasCredits(4800.0d)))))))) {
-                this.numberOfLandUnits++;
+            if (rwxBuilder != null) { long t0 = io.github.rwx.probe.RwxPerf.now(); rwxBestB = getBestBuildingToBuild((BaseUnit) rwxBuilder); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_GBB, t0); }
+            if (rwxBestB != null && AiEconomy.rwxCanStart(this.aiController, rwxBestB, 1,
+                    (BaseUnit) rwxBuilder,
+                    GameEngine.getInstance() == null ? 0L : GameEngine.getInstance().currentTick,
+                    this.lastFoundBuildingPriority)) {
+                // RWX：计数改成「真的建成了才记」。以前是先把 numberOfLandUnits++ 再去建，
+                // 建不出来也照样记成「盖了一座」——于是 AI 的建造统计和真实进度脱节，
+                // 加上落点被拒发后不重试，就出现「只出兵不盖房」的观感。
                 long tTbu = io.github.rwx.probe.RwxPerf.now();
                 boolean rwxBuiltOk = tryBuildUnit(rwxBestB);
                 io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_TBU, tTbu);
-                if (!rwxBuiltOk) {
+                if (rwxBuiltOk) {
+                    this.numberOfLandUnits++;
+                } else {
                     this.defensiveScore -= 120.0f;
                     this.numberOfAirUnits++;
+                    // 记下这一型，让它在短期内被压低权重，下一轮换别的楼试。
+                    rwxNoteBuildFail(rwxBestB);
                 }
             }
         }
@@ -1909,36 +2788,36 @@ public class BaseZone extends AIStrategyNode {
         if (this.lastFoundBuildingPriority < 0.6d) {
             if (this.aiController.unitCount < 2) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 1.4E-3d * ((double) fU)));
-            } else if (this.aiController.hasCredits(1200.0d)) {
+            } else if (AiEconomy.rwxHasResourceBudget(this.aiController, 1200.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 2.0E-4d * ((double) fU)));
             }
-            if (this.aiController.hasCredits(1600.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 1600.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (this.aiController.hasCredits(2200.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 2200.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (this.aiController.hasCredits(2600.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 2600.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (this.aiController.hasCredits(8000.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 8000.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.01d));
             }
-            if (this.aiController.hasCredits(9000.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 9000.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.02d));
             }
-            if (this.aiController.hasCredits(10100.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 10100.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.02d));
             }
-            if (this.aiController.hasCredits(30000.0d)) {
+            if (AiEconomy.rwxHasResourceBudget(this.aiController, 30000.0d)) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.1d));
             }
         }
-        if (this.aiController.hasCredits(5000.0d)) {
+        if (AiEconomy.rwxHasResourceBudget(this.aiController, 5000.0d)) {
             this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
         }
         // RWX：上限抬到 15 后，穷困压制也要跟着抬，否则一没钱就被压回 1.2，攒不到 15。
-        if (!this.aiController.hasCredits(800.0d) && !this.isUnderAttack && this.reclaimScore > 5.0f) {
+        if (!AiEconomy.rwxHasResourceBudget(this.aiController, 800.0d) && !this.isUnderAttack && this.reclaimScore > 5.0f) {
             this.reclaimScore = 5.0f;
         }
         if (this.reclaimScore > 15.0f) {
@@ -1978,7 +2857,7 @@ public class BaseZone extends AIStrategyNode {
             i2 = 65;
             i = 16;
         }
-        boolean zA = this.aiController.hasCredits(25000.0d);
+        boolean zA = AiEconomy.rwxHasResourceBudget(this.aiController, 25000.0d);
         ArrayList arrayList = new ArrayList();
         boolean zIsAttackBlockedByConditions = this.aiController.isAttackBlockedByConditions();
         boolean zShouldLaunchAttack = this.aiController.shouldLaunchAttack();
@@ -2000,7 +2879,7 @@ public class BaseZone extends AIStrategyNode {
         } else {
             unitMovementType = UnitMovementType.AIR;
         }
-        if ((this.aiController.hasCredits(1300.0d) && this.reclaimScore >= 1.0f) || (this.aiController.hasCredits(300.0d) && this.reclaimScore >= 3.0f)) {
+        if ((AiEconomy.rwxHasResourceBudget(this.aiController, 1300.0d) && this.reclaimScore >= 1.0f) || (AiEconomy.rwxHasResourceBudget(this.aiController, 300.0d) && this.reclaimScore >= 3.0f)) {
             if (this.aiController.isPathfindingOverloaded() && this.aiController.buildingCount < i && Utility.getRandomInt(100) < 35) {
                 addRandomUnitTypesForBuild(arrayList, this.aiController.seaUnitBuildStrategy, null, 2);
                 if (zA) {
@@ -2025,7 +2904,7 @@ public class BaseZone extends AIStrategyNode {
                 int iShouldWriteForUnitType = this.aiController.countUnitsForBuildStrategyWithFilter(this.aiController.baseDefenseUnitBuildStrategy, UnitFilterMode.include);
                 int iShouldWriteForUnitType2 = iShouldWriteForUnitType + this.aiController.countUnitsForBuildStrategyWithFilter(this.aiController.scoutUnitBuildStrategy, UnitFilterMode.include);
                 int iCountUnitsInGroups = this.aiController.countUnitsInGroups();
-                if ((this.aiController.hasCredits(1700.0d) || iCountUnitsInGroups > 10 || (this.aiController.attackCooldownTimer == 0 && iCountUnitsInGroups >= 1 && iShouldWriteForUnitType == 0)) && (iShouldWriteForUnitType2 < 3 || (iCountUnitsInGroups > 20 && iShouldWriteForUnitType2 < 5))) {
+                if ((AiEconomy.rwxHasResourceBudget(this.aiController, 1700.0d) || iCountUnitsInGroups > 10 || (this.aiController.attackCooldownTimer == 0 && iCountUnitsInGroups >= 1 && iShouldWriteForUnitType == 0)) && (iShouldWriteForUnitType2 < 3 || (iCountUnitsInGroups > 20 && iShouldWriteForUnitType2 < 5))) {
                     if (zShouldLaunchAttack && iShouldWriteForUnitType2 < 2) {
                         addRandomUnitTypesForBuild(arrayList, this.aiController.antiNukeUnitBuildStrategy, null, 2);
                     } else {

@@ -10,6 +10,13 @@ import com.corrodinggames.rts.gameFramework.Utility;
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/game/units/ac.class */
 public class NearestUnitFinder extends FilteredUnitCallback {
 
+    /* RWX：这个查找器只用于「回收完一个资源点后自动找下一个同类资源」。
+     * 原版不区分队伍，模组给自家建筑 / 单位配上 resourceRate 后，采集者会顺着拆自家资产。
+     * 默认不再自动把同队单位当作下一个回收目标（玩家手动下令回收自家单位仍然可用）。
+     * 关掉：RWX_RECLAIM_NO_SELF_TARGET=0 */
+    public static final boolean RWX_NO_SELF_RECLAIM = !"0".equals(
+            io.github.rwx.probe.RwxFlags.resolve("RWX_RECLAIM_NO_SELF_TARGET", "RWX_RECLAIM_NO_SELF_TARGET", "rwx.reclaim.noSelfTarget", "1"));
+
     /* JADX INFO: renamed from: a */
     public float searchPosX;
 
@@ -53,6 +60,10 @@ public class NearestUnitFinder extends FilteredUnitCallback {
     @Override // com.corrodinggames.rts.game.units.spatial.UnitSpatialCallback
     public void callback(OrderableUnit orderableUnit, float f, BaseUnit baseUnit) {
         if (this.checkLineOfSight && baseUnit.getResourceRate() <= 0.0f) {
+            return;
+        }
+        // RWX：不要自动续拆同队（自家）单位
+        if (RWX_NO_SELF_RECLAIM && orderableUnit != null && baseUnit.team != null && baseUnit.team == orderableUnit.team) {
             return;
         }
         float fDistanceSq = Utility.distanceSq(this.searchPosX, this.searchPosY, baseUnit.posX, baseUnit.posY);

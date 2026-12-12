@@ -37,7 +37,15 @@ internal class SlickAwtGLCanvas(
     override fun paintGL() = Unit
 
     override fun processMouseEvent(event: MouseEvent) {
-        if (!SlickCanvasHost.dispatchOverlayInput(event)) super.processMouseEvent(event)
+        val handled = SlickCanvasHost.dispatchOverlayInput(event)
+        // RWX：按下/抬起留痕。没有这一行就无法区分「canvas 根本没收到鼠标」和
+        // 「收到了但转发链把事件丢了」——两种故障的现象都是「按钮点了没反应」。
+        if (event.id == MouseEvent.MOUSE_PRESSED || event.id == MouseEvent.MOUSE_RELEASED) {
+            io.github.rwx.probe.RwxFullProbe.out(
+                "RWX_UI_CANVAS_MOUSE id=${event.id} x=${event.x} y=${event.y} handled=$handled"
+            )
+        }
+        if (!handled) super.processMouseEvent(event)
     }
 
     override fun processMouseMotionEvent(event: MouseEvent) {

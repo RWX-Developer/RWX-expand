@@ -96,7 +96,17 @@ internal class UpdateController(
         val response = result.response ?: return
         val latestRelease = response.latestRelease
         if (response.isUpdateAvailable && latestRelease != null) {
-            showAvailableDialog(latestRelease)
+            // RWX：自动检查不再弹模态对话框。
+            // 模态框的遮罩会盖住整个主菜单，用户看到的现象是「所有按钮都点不动、
+            // 连按下动画都没有」——弹框自己那一层也在遮罩之上，一旦点击链路有任何问题
+            // 就会把人永久卡在弹框上。启动路径只记录日志，想看提示走「检查更新」。
+            if (manual) {
+                showAvailableDialog(latestRelease)
+            } else {
+                logger.info {
+                    "Update available: ${latestRelease.displayVersion} (current ${appMetadata.versionName})"
+                }
+            }
         } else if (manual) {
             dialogSceneHost.show(
                 Dialog(

@@ -13,7 +13,21 @@ public class CommandController {
     // RWX：累计被跳过的空 AI 命令数，供诊断读取
     public static long rwxEmptyAiCommands = 0L;
     // RWX：与 Command.java 同语义的拒令开关（RWX_AI_GUARD=0 关）
-    private static final boolean RWX_AI_GUARD_OFF = "0".equals((System.getenv("RWX_AI_GUARD") == null ? "" : System.getenv("RWX_AI_GUARD").trim()));
+    private static final boolean RWX_AI_GUARD_OFF = "0".equals(io.github.rwx.probe.RwxFlags.resolve("RWX_AI_GUARD", "RWX_AI_GUARD"));
+
+    /**
+     * RWX：撤回一条刚创建、但被落点校验拒发的命令。
+     *
+     * <p>AI 建造时会先建命令再校验落点；被拒的命令留着只会空转一遍（还要进 replay 序列化）。
+     * 这里把它从待执行队列里摘掉，让上层可以放心地「试了不行就换一个落点」。
+     */
+    public void cancelPendingCommand(Command command) {
+        if (command == null) {
+            return;
+        }
+        this.pendingCommands.remove(command);
+        this.queuedCommands.remove(command);
+    }
 
     /* JADX INFO: renamed from: a */
     static final boolean DEBUG_TRACE_ENABLED = false;

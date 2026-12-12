@@ -172,6 +172,22 @@ public class UnitSpawner {
         return unitSpawner;
     }
 
+    /** RWX：这个刷怪表会产出的单位类型（只读），供 AI 判断工厂种类。 */
+    public UnitType[] rwxProducedTypes() {
+        if (this.spawnQueue == null) {
+            return new UnitType[0];
+        }
+        java.util.ArrayList<UnitType> out = new java.util.ArrayList<UnitType>();
+        for (int i = 0; i < this.spawnQueue.size(); i++) {
+            SpawnConfig config = (SpawnConfig) this.spawnQueue.get(i);
+            UnitType type = config == null || config.unitType == null ? null : config.unitType.c();
+            if (type != null) {
+                out.add(type);
+            }
+        }
+        return out.toArray(new UnitType[out.size()]);
+    }
+
     public int a() {
         if (this.spawnQueue == null || this.spawnQueue.size() == 0) {
             return 0;

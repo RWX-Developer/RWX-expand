@@ -55,4 +55,9 @@ public class AttachmentSlotDefinition {
     public String b() {
         return this.b;
     }
+
+    /** RWX：这个挂点创建时会刷出来的单位类型（如工厂的“空生产线”），只读。 */
+    public UnitSpawner rwxSpawnUnits() {
+        return this.w;
+    }
 }

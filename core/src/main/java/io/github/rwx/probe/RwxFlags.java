@@ -77,6 +77,63 @@ public final class RwxFlags {
         return VALUES.get(key);
     }
 
+    /** 开关文件是否已经读到（容器没起来时 return false，调用方可暂缓固化开关值）。 */
+    public static boolean isLoaded() {
+        ensureLoaded();
+        return loaded;
+    }
+
+    /**
+     * 统一取开关值：先环境变量，再开关文件。
+     *
+     * <p>安卓设不了环境变量（{@code System.getenv} 恒为 null），PC 则可以用环境变量临时覆盖。
+     * 这里把两个来源合成一个入口，让同一份 AI/寻路开关在两端都能调：
+     * <ul>
+     *   <li>PC：{@code RWX_AI_GUARD=0 ./rwx.jar} 或写 {@code rwx-flags.txt}</li>
+     *   <li>安卓：只能写 {@code rwx-flags.txt}（游戏数据根目录）</li>
+     * </ul>
+     * 返回值没做 trim 之外的加工；都没有时返回 null，由调用方决定默认值。
+     */
+    public static String resolve(String key, String envName) {
+        if (envName != null) {
+            String env;
+            try {
+                env = System.getenv(envName);
+            } catch (Throwable ignored) {
+                env = null;
+            }
+            if (env != null && !env.trim().isEmpty()) {
+                return env.trim();
+            }
+        }
+        return get(key);
+    }
+
+    /**
+     * 取开关值：环境变量 → 开关文件 → 系统属性 → 默认值。
+     *
+     * <p>系统属性放最后：PC 上 {@code -Dxxx=...} 是最直接的调试手段，但它在安卓上无法注入，
+     * 所以安卓只能走前两级。
+     */
+    public static String resolve(String key, String envName, String propName, String propDefault) {
+        String value = resolve(key, envName);
+        if (value != null) {
+            return value;
+        }
+        if (propName != null) {
+            String prop;
+            try {
+                prop = System.getProperty(propName);
+            } catch (Throwable ignored) {
+                prop = null;
+            }
+            if (prop != null && !prop.trim().isEmpty()) {
+                return prop.trim();
+            }
+        }
+        return propDefault;
+    }
+
     /** 开关是否等于 1 / true。 */
     public static boolean isOn(String key) {
         String value = get(key);

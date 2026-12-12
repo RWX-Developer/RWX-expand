@@ -26,17 +26,16 @@ public abstract class UnitBuildStrategy {
     /* JADX INFO: renamed from: d */
     final /* synthetic */ AIController aiController;
 
-    // RWX：RWX_AI_ECONOMY=1 时把「现在造不造得起」「是不是该补资源建筑」纳入权重。
-    // 默认关闭，保持旧行为，方便 A/B 对比。
-    static final boolean RWX_AI_ECONOMY = System.getenv("RWX_AI_ECONOMY") != null;
-
-    /** 单个候选单位的实际抽取权重。 */
+    // RWX：造价/权重现在永远生效。旧版默认关闭的 RWX_AI_ECONOMY 开关是"AI 不看自定义资源"
+    // 的直接来源；保留成 RwxFlags 已无意义，需要回退时请用 RWX_AI_LEGACY 整体回退旧打分。
+    /** 单个候选单位的实际抽取权重：基础优先级 × 全资源造价系数。 */
     private float rwxWeight(UnitBuildPriority unitBuildPriority) {
-        if (!RWX_AI_ECONOMY) {
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null) {
             return unitBuildPriority.priority;
         }
         return unitBuildPriority.priority
-            * AiEconomy.rwxPriorityMultiplier(this.aiController, unitBuildPriority.unitType, 1, GameEngine.getInstance().currentTick);
+            * AiEconomy.rwxPriorityMultiplier(this.aiController, unitBuildPriority.unitType, 1, null, ge.currentTick);
     }
 
     /* JADX INFO: renamed from: a */
@@ -124,7 +123,8 @@ public abstract class UnitBuildStrategy {
         float f = 0.0f;
         int i2 = 0;
         for (UnitBuildPriority unitBuildPriority : this.unitPriorities) {
-            if (matchesMovementType(unitBuildPriority.unitType, unitMovementType) && (i == -1 || unitBuildPriority.unitType.c() <= i)) {
+            if (matchesMovementType(unitBuildPriority.unitType, unitMovementType)
+                    && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority.unitType, 1) <= i)) {
                 f += rwxWeight(unitBuildPriority);
                 i2++;
             }
@@ -135,7 +135,8 @@ public abstract class UnitBuildStrategy {
         float fRandomFloatInRange = Utility.randomFloatInRange(0.0f, f);
         float f2 = 0.0f;
         for (UnitBuildPriority unitBuildPriority2 : this.unitPriorities) {
-            if (matchesMovementType(unitBuildPriority2.unitType, unitMovementType) && (i == -1 || unitBuildPriority2.unitType.c() <= i)) {
+            if (matchesMovementType(unitBuildPriority2.unitType, unitMovementType)
+                    && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority2.unitType, 1) <= i)) {
                 f2 += rwxWeight(unitBuildPriority2);
                 if (f2 > fRandomFloatInRange) {
                     return unitBuildPriority2.unitType;

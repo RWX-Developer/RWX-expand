@@ -1852,6 +1852,17 @@ public final class NetworkEngine {
         GameEngine gameEngine = GameEngine.getInstance();
         if (gameEngine.currentTick >= this.nextBlockingFrame) {
             if (gameEngine.currentTick > this.nextBlockingFrame) {
+                // RWX：桌面端「退回大厅 → 再开同一张图」时，战斗引擎的 currentTick
+                // 还留着上一局的帧数，而本地服务器的 nextBlockingFrame 已重置为 0。
+                // 单机/沙盒没有对端命令流可对齐，这里把命令边界重新锚到当前帧即可；
+                // 真联机仍保留原来的抛错，避免掩盖真正的 desync。
+                if (this.singleplayerServer || this.isSandboxMode || !this.networkGameActive) {
+                    GameEngine.log("RWX: re-anchor nextBlockingFrame " + this.nextBlockingFrame
+                            + " -> " + (gameEngine.currentTick + 1));
+                    this.nextBlockingFrame = gameEngine.currentTick + 1;
+                    this.frameUpdateBlocked = true;
+                    return;
+                }
                 throw new RuntimeException("game frame:" + gameEngine.currentTick + " is greater then nest step:" + this.nextBlockingFrame);
             }
             this.frameUpdateBlocked = true;

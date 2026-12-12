@@ -156,14 +156,45 @@ public class Command {
 
     // RWX：这条命令来自 AI 时置 true，移动/进军落点会先校正到单位真能走上去的位置。
     public boolean rwxFromAi = false;
+    // RWX：AI 建造令被建造落点校验拒发时置 true。
+    // 以前 setBuildTarget 是「拒了就当没发生过」，AI 侧 tryBuildUnit 照样返回 true，
+    // 于是 AI 以为这座建筑已经开工、defensiveScore 不回退、也永远不会换个落点重试——
+    // 结果就是「只会出兵、永远不盖房子，钱一直花到光」。
+    // 这个标志让上层能感知失败并重试/兜底。
+    public boolean rwxBuildRefused = false;
     // RWX：不可达拒令的日志计数（有上限）
     private static int RWX_UNREACHABLE_N = 0;
     // RWX：落点被钳回地图内的次数（日志只打前 8 条）
     private static int RWX_CLAMP_N = 0;
     // RWX：命令观测——每一次移动指令记一行（上限 40），用来验证「模拟点击真的下到了命令」
     private static int RWX_ORDER_N = 0;
-    // RWX：三类拒令总开关；RWX_AI_GUARD=0 时全部退回原版行为
-    private static final boolean RWX_ORDER_GUARD = !("0".equals((System.getenv("RWX_AI_GUARD") == null ? "" : System.getenv("RWX_AI_GUARD").trim())));
+    // RWX：三类拒令总开关；RWX_AI_GUARD=0 时全部退回原版行为。
+    // RWX：开关来源补上 rwx-flags.txt —— 安卓端设不了环境变量（System.getenv 恒 null），
+    // 以前这个总开关在真机上等于「焊死开启」，PC 还能用 RWX_AI_GUARD=0 临时退回去。
+    // 现在两端口径一致：环境变量 → 开关文件 → 默认开启。
+    private static final boolean RWX_ORDER_GUARD = !rwxIsZero(
+            io.github.rwx.probe.RwxFlags.resolve("RWX_AI_GUARD", "RWX_AI_GUARD"));
+
+    /** 开关值是否为 0 / false（空值按 false 处理，即「不是关」）。 */
+    private static boolean rwxIsZero(String value) {
+        if (value == null) {
+            return false;
+        }
+        value = value.trim();
+        return "0".equals(value) || "false".equalsIgnoreCase(value);
+    }
+
+    /**
+     * RWX：图外落点是否拒令。
+     * 来源顺序：系统属性 → 环境变量 → 开关文件 → 默认拒令。
+     * 安卓上 {@code -D} 注入不了系统属性，所以安卓只能靠环境变量/开关文件；
+     * 以前安卓这边只有系统属性一个来源，等于没有出口。
+     */
+    private static boolean rwxClampRejectEnabled() {
+        String value = io.github.rwx.probe.RwxFlags.resolve(
+                "RWX_CLAMP_REJECT", "RWX_CLAMP_REJECT", "rwx.clampReject", "1");
+        return !"0".equals(value.trim());
+    }
     private static int RWX_REFUSE_TOTAL = 0;
 
     private float[] rwxWalkableTarget(float f, float f2) {
@@ -322,9 +353,14 @@ public class Command {
         if (probe == null) {
             return true;
         }
-        if (rwxWalkableTarget(f, f2) == null) {
-            return false;
-        }
+        // RWX：建造令不查「建造者能否走到落点」。建造是远程下蓝图，建造者不需要抵达，
+        // 落点可不可建已由 canBuildingBePlacedAt + 建造半径在 AI 侧保证。
+        // 旧版用 probe.getMovementType() 的连通组采样，导致：
+        //   · 海军工厂水面落点 —— LAND 组不通，被拒；
+        //   · 飞行/两栖建造者造陆地建筑 —— AIR/WATER 组与落点不符，被拒；
+        //   · 建造者与目标隔着一条河 —— 明明够得着，仍被拒。
+        // 日志里 RWX_AI_BUILD_REFUSED loc=630,3450 from=1853,2513（距离上千像素）即此类误拒。
+        // rwxWalkableTarget 仍保留给真正的移动命令使用。
         try {
             GameEngine ge = GameEngine.getInstance();
             int rwxHostile = 0;
@@ -642,7 +678,7 @@ public class Command {
             io.github.rwx.probe.RwxPerf.out("RWX_ORDER move x=" + (int) f + " y=" + (int) f2);
         }
         // RWX：-Drwx.clampReject=1 时，图外落点不再被钳到边界（那是「开到地图边缘」的直接来源），改为拒令。
-        if (!"0".equals(System.getProperty("rwx.clampReject", "1").trim()) && rwxOutOfMap(f, f2)) {
+        if (rwxClampRejectEnabled() && rwxOutOfMap(f, f2)) {
             if (RWX_CLAMP_N++ < 12) {
                 io.github.rwx.probe.RwxPerf.out("RWX_CLAMP_REJECT out of map order dropped: " + (int) f + "," + (int) f2);
             }
@@ -669,7 +705,7 @@ public class Command {
     /* JADX INFO: renamed from: b */
     public void setAttackMoveTarget(float f, float f2) {
         // RWX：-Drwx.clampReject=1 时，图外落点不再被钳到边界（那是「开到地图边缘」的直接来源），改为拒令。
-        if (!"0".equals(System.getProperty("rwx.clampReject", "1").trim()) && rwxOutOfMap(f, f2)) {
+        if (rwxClampRejectEnabled() && rwxOutOfMap(f, f2)) {
             if (RWX_CLAMP_N++ < 12) {
                 io.github.rwx.probe.RwxPerf.out("RWX_CLAMP_REJECT out of map order dropped: " + (int) f + "," + (int) f2);
             }
@@ -707,7 +743,7 @@ public class Command {
     public void setAttackMoveTarget(float f, float f2, boolean z) {
         // RWX：图外落点直接拒令（和 setMoveTarget 一致）。右键默认就是攻击移动，
         // 之前只有普通移动加了这道检查，所以实测仍然会被钳到地图边缘。
-        if (!"0".equals(System.getProperty("rwx.clampReject", "1").trim()) && rwxOutOfMap(f, f2)) {
+        if (rwxClampRejectEnabled() && rwxOutOfMap(f, f2)) {
             if (RWX_CLAMP_N++ < 12) {
                 io.github.rwx.probe.RwxPerf.out("RWX_CLAMP_REJECT attack-move out of map dropped: " + (int) f + "," + (int) f2);
             }
@@ -746,7 +782,11 @@ public class Command {
     /* JADX INFO: renamed from: a */
     public void setBuildTarget(float f, float f2, UnitType unitType, int i) {
         // RWX：建造落点校验（可达 + 敌方密集区）
+        this.rwxBuildRefused = false;
         if (!rwxBuildPlacementOk(f, f2)) {
+            // RWX：拒发要让上层知道。以前这里直接 return，AI 侧以为命令下了、其实没下，
+            // 于是永远不重试——这是「AI 只出兵不盖房」的根因之一。
+            this.rwxBuildRefused = true;
             return;
         }
         this.unitCommand = new UnitCommand();
@@ -954,10 +994,45 @@ public class Command {
     private static final int budgetIdx=0, gateIdx=1, cmdTypeIdx=2, noLeadIdx=3, moveIdx=4, sameTileIdx=5, snapIdx=6, footprintIdx=7, res0aIdx=8, res0bIdx=9, narrow0Idx=10;
     private static int RWX_RP_DBG_AI_COUNT = 0;
     // RWX：走廊现在对 AI 也启用。AI 一回合可能下几十上百条命令，若每条都跑 16ms 会直接卡帧，
-    // 所以给「单个 tick 内 AI 走廊总耗时」一个总预算；用完就退回引擎原路径（宁可慢一点也不卡）。
-    private static final long RWX_AI_CORRIDOR_TICK_BUDGET_MS = 4;
+    // 所以给「单个 tick 内 AI 走廊总耗时」一个总预算。
+    //
+    // RWX 第十四轮：预算机制从「硬闸门」改成「令牌桶 + 结转 + 阶梯降级」。
+    //   旧实现：本 tick 累计超过 4ms 就 `return false` —— 一旦进入高负荷（大编队、多 AI、
+    //   低帧率、设备发热降频），AI 的绝大多数命令在整个 tick 里都拿不到走廊，
+    //   全部退化成引擎默认寻路，于是又出现「贴岸蹭、绕远路、卡在岸边」的老问题。
+    //   新机制：
+    //     1) 令牌桶每 tick 补 4ms、容量 14ms；空闲时段攒下的额度可以留给拥堵帧用；
+    //     2) 额度见底不再直接放弃，而是进入「廉价档」（节点/时限各压到 1/4，跳过宽窄双档搜索）；
+    //     3) 欠账有上限（-14ms），既保证不会无限透支，也保证拥堵时走廊仍在工作。
+    // 两个参数都能用 rwx-flags.txt 调（安卓）：RWX_AI_CORRIDOR_RATE_MS / RWX_AI_CORRIDOR_CAP_MS。
+    private static final long RWX_AI_CORRIDOR_RATE_NS =
+            Math.max(1L, io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_RATE_MS", 4, 1, 64)) * 1_000_000L;
+    private static final long RWX_AI_CORRIDOR_CAP_NS =
+            Math.max(2L, io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_CAP_MS", 14, 2, 256)) * 1_000_000L;
     private static int rwxAiCorridorTick = -1;
     private static long rwxAiCorridorUsedNs = 0L;
+    /** 当前可用额度（可为负 = 欠账，下限 -CAP）。 */
+    private static long rwxAiCorridorTokensNs = RWX_AI_CORRIDOR_CAP_NS;
+    /** 本条命令是否跑在「廉价档」。 */
+    private boolean rwxCheapCorridor = false;
+
+    /**
+     * RWX：AI 走廊额度结算。
+     *
+     * <p>按 tick 滚动补充额度；一条命令规划完把实际耗时扣掉。欠账封顶在 -CAP，
+     * 避免长时间拥堵后攒出一次巨大的补算把某一帧打穿。
+     */
+    private void rwxChargeAiCorridor(long rwxStartNs) {
+        if (!this.rwxFromAi || rwxStartNs == 0L) {
+            return;
+        }
+        long rwxDelta = System.nanoTime() - rwxStartNs;
+        this.rwxAiCorridorUsedNs += rwxDelta;
+        rwxAiCorridorTokensNs -= rwxDelta;
+        if (rwxAiCorridorTokensNs < -RWX_AI_CORRIDOR_CAP_NS) {
+            rwxAiCorridorTokensNs = -RWX_AI_CORRIDOR_CAP_NS;
+        }
+    }
 
     private boolean rwxTileFree(com.corrodinggames.rts.game.units.UnitMovementType unitMovementType, int i, int i2) {
         return !GameEngine.getInstance().pathfindingEngine.isTileBlockedForMovement(unitMovementType, i, i2);
@@ -1328,16 +1403,22 @@ public class Command {
 
     /* 每条命令探一次走廊：从队形中心（或首个单位）到目标格 */
     private boolean rwxPrepareCorridor() {
-        // RWX：AI 命令走总预算闸门，避免一回合几十条命令各跑 16ms 把帧打穿。
+        // RWX 第十四轮：AI 命令的走廊额度改成令牌桶，额度见底时降级而不是放弃。
         if (this.rwxFromAi) {
             int rwxTick = com.corrodinggames.rts.gameFramework.GameEngine.getInstance().currentTick;
             if (rwxTick != rwxAiCorridorTick) {
+                // 掉帧时可能一次跨多 tick，按跨过的 tick 数补额度（上限 8 个，避免离屏回来一次补爆）
+                int rwxTicks = rwxAiCorridorTick < 0 ? 1 : Math.min(8, Math.max(1, rwxTick - rwxAiCorridorTick));
                 rwxAiCorridorTick = rwxTick;
                 rwxAiCorridorUsedNs = 0L;
+                rwxAiCorridorTokensNs = Math.min(
+                        RWX_AI_CORRIDOR_CAP_NS,
+                        rwxAiCorridorTokensNs + (RWX_AI_CORRIDOR_RATE_NS * rwxTicks));
             }
-            if (rwxAiCorridorUsedNs > RWX_AI_CORRIDOR_TICK_BUDGET_MS * 1000000L) {
-                return false;
-            }
+            // 额度见底 → 廉价档，不再是「整条命令退出走廊系统」。
+            this.rwxCheapCorridor = rwxAiCorridorTokensNs <= 0L;
+        } else {
+            this.rwxCheapCorridor = false;
         }
         this.rwxCorridorCount = 0;
         // RWX：每条命令重算前清零，否则上一条的集结点会漏到这一条
@@ -1403,6 +1484,12 @@ public class Command {
         // RWX：预算按路线长度分配，长路多给点、短路不浪费（节点 / 毫秒都跟着走）。
         this.rwxPlanNodeBudget = (int) Math.max(12000.0f, Math.min(90000.0f, rwxRouteTiles * 120.0f));
         this.rwxPlanTimeMs = (long) Math.max(8.0f, Math.min(24.0f, 8.0f + rwxRouteTiles / 30.0f));
+        if (this.rwxCheapCorridor) {
+            // RWX 第十四轮：额度透支时的廉价档 —— 节点数/时限压到 1/4。
+            // 目的不是省这一点 CPU，而是「拥堵时也仍然走走廊」，用粗糙的走廊替代没有走廊。
+            this.rwxPlanNodeBudget = Math.max(3000, this.rwxPlanNodeBudget / 4);
+            this.rwxPlanTimeMs = Math.max(2L, this.rwxPlanTimeMs / 4);
+        }
         float rwxRMin = rwxTileSize * 0.75f;
         if (rwxRTiles < rwxRMin) { rwxRTiles = rwxRMin; }
         float rwxRCap = rwxTileSize * 3.0f;
@@ -1447,7 +1534,7 @@ public class Command {
         // RWX：AI 走廊总预算计时起点
         long rwxCorridorT0 = this.rwxFromAi ? System.nanoTime() : 0L;
         int rwxRes = rwxBuildCorridor(rwxMoveType, rwxStartX, rwxStartY, rwxEndX, rwxEndY, (int) Math.ceil(rwxRTiles));
-        if (this.rwxFromAi) { rwxAiCorridorUsedNs += System.nanoTime() - rwxCorridorT0; rwxCorridorT0 = System.nanoTime(); }
+        rwxChargeAiCorridor(rwxCorridorT0); rwxCorridorT0 = System.nanoTime();
         if (rwxRes == 0) {
             this.rwxStagingReady = false;
             RWX_RP_CLEAR_DIRECT++;
@@ -1456,7 +1543,7 @@ public class Command {
         if (rwxRes < 0 && rwxRTiles > 0) {
             RWX_RP_FAIL_R++;
             rwxRes = rwxBuildCorridor(rwxMoveType, rwxStartX, rwxStartY, rwxEndX, rwxEndY, 0);
-            if (this.rwxFromAi) { rwxAiCorridorUsedNs += System.nanoTime() - rwxCorridorT0; rwxCorridorT0 = System.nanoTime(); }
+            rwxChargeAiCorridor(rwxCorridorT0); rwxCorridorT0 = System.nanoTime();
             if (rwxRes == 0) {
                 this.rwxStagingReady = false;
                 RWX_RP_CLEAR_DIRECT++;
@@ -1464,7 +1551,7 @@ public class Command {
             }
         } else if (rwxRes < 0 && rwxRTiles <= 0) {
             RWX_RP_FAIL_R0++;
-        } else if (rwxRes > 0 && rwxRTiles > 0 && rwxCorridorLen > 10.0f) {
+        } else if (rwxRes > 0 && rwxRTiles > 0 && rwxCorridorLen > 10.0f && !this.rwxCheapCorridor) {
             // 链很短（<=10 格）不值得再搜一次，省掉常见短命令的双份预算
             // RWX：宽档绕远检查（图一另一半成因）—— 宽档宁可绕一大圈也不穿窄缝，
             // 窄档（引擎同判定）若能直连就干脆不要走廊，明显更短就用窄链。
@@ -1473,7 +1560,7 @@ public class Command {
             int rwxSaveCount = this.rwxCorridorCount;
             float rwxWideLen = rwxCorridorLen;
             int rwxNarrow = rwxBuildCorridor(rwxMoveType, rwxStartX, rwxStartY, rwxEndX, rwxEndY, 0);
-            if (this.rwxFromAi) { rwxAiCorridorUsedNs += System.nanoTime() - rwxCorridorT0; rwxCorridorT0 = System.nanoTime(); }
+            rwxChargeAiCorridor(rwxCorridorT0); rwxCorridorT0 = System.nanoTime();
             if (rwxNarrow == 0) {
                 this.rwxStagingReady = false;
                 { RWX_RP_GATE[9]++; return false; }

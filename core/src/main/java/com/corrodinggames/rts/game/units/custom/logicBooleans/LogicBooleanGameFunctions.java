@@ -1,6 +1,6 @@
 package com.corrodinggames.rts.game.units.custom.logicBooleans;
 
-import com.corrodinggames.rts.game.PlayerTeam;
+import com.corrodinggames.rts.game.PlayerTeam;
 import com.corrodinggames.rts.game.units.*;
 import com.corrodinggames.rts.game.units.custom.*;
 import com.corrodinggames.rts.game.units.custom.condition.resources.Resource;
@@ -1562,6 +1562,20 @@ public class LogicBooleanGameFunctions {
                 LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N++;
                 return iBound;
             }
+            // RWX：范围计数缓存。指纹（全局对象数 + 自身格坐标 + cap）没变就不重扫。
+            // 自动触发是每 2/4/8 tick 一轮，一座静止炮塔周围什么都没变却每轮都走空间索引，
+            // 是长帧的固定成本之一。变了才扫，最多隔 RWX_TRIG_COUNT_CACHE_TICKS 兜底一次。
+            GameEngine rwxGe = GameEngine.getInstance();
+            int rwxWorldN = com.corrodinggames.rts.gameFramework.GameObject.dK().size();
+            int rwxCx = io.github.rwx.ai.RwxRangeCountCache.cell(orderableUnit.posX);
+            int rwxCy = io.github.rwx.ai.RwxRangeCountCache.cell(orderableUnit.posY);
+            long rwxTick = rwxGe == null ? 0L : rwxGe.currentTick;
+            int rwxCapNow = this.rwxCountCap;
+            io.github.rwx.ai.RwxRangeCountCache rwxCache = rwxRangeCache();
+            int rwxCached = rwxCache.get(orderableUnit, rwxWorldN, rwxCx, rwxCy, rwxCapNow, rwxTick);
+            if (rwxCached >= 0 && !LogicBoolean.AbstractNumberBoolean.rwxCountVerify) {
+                return rwxCached;
+            }
             handleCallbackCount.withinRangeSq = this.withinRangeSq;
             handleCallbackCount.count = 0;
             handleCallbackCount.rwxCap = this.rwxCountCap;
@@ -1575,6 +1589,7 @@ public class LogicBooleanGameFunctions {
                 rwxVerifySkipped(iBound, iScanned);
                 return iBound;
             }
+            rwxCache.put(orderableUnit, iScanned, rwxWorldN, rwxCx, rwxCy, rwxCapNow, rwxTick);
             return iScanned;
         }
 
@@ -1705,6 +1720,18 @@ public class LogicBooleanGameFunctions {
                 LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N++;
                 return iC;
             }
+            // RWX：范围计数缓存（同 NumberOfUnitsInTeam，指纹不变就不重扫）。
+            GameEngine rwxGe = GameEngine.getInstance();
+            int rwxWorldN = com.corrodinggames.rts.gameFramework.GameObject.dK().size();
+            int rwxCx = io.github.rwx.ai.RwxRangeCountCache.cell(orderableUnit.posX);
+            int rwxCy = io.github.rwx.ai.RwxRangeCountCache.cell(orderableUnit.posY);
+            long rwxTick = rwxGe == null ? 0L : rwxGe.currentTick;
+            int rwxCapNow = this.rwxCountCap;
+            io.github.rwx.ai.RwxRangeCountCache rwxCache = rwxRangeCache();
+            int rwxCached = rwxCache.get(orderableUnit, rwxWorldN, rwxCx, rwxCy, rwxCapNow, rwxTick);
+            if (rwxCached >= 0 && !LogicBoolean.AbstractNumberBoolean.rwxCountVerify) {
+                return rwxCached;
+            }
             if (!this.ally) {
                 handleCallbackCountEnemies.withinRangeSq = this.withinRangeSq;
                 handleCallbackCountEnemies.count = 0;
@@ -1718,6 +1745,7 @@ public class LogicBooleanGameFunctions {
                     rwxVerifySkipped(iC, iEnemies);
                     return iC;
                 }
+                rwxCache.put(orderableUnit, iEnemies, rwxWorldN, rwxCx, rwxCy, rwxCapNow, rwxTick);
                 return iEnemies;
             }
             handleCallbackCountAlly.withinRangeSq = this.withinRangeSq;
@@ -1733,6 +1761,7 @@ public class LogicBooleanGameFunctions {
                 rwxVerifySkipped(iC, iAlly);
                 return iC;
             }
+            rwxCache.put(orderableUnit, iAlly, rwxWorldN, rwxCx, rwxCy, rwxCapNow, rwxTick);
             return iAlly;
         }
 

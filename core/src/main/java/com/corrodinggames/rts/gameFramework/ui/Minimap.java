@@ -1001,6 +1001,13 @@ public class Minimap {
         graphicsEngine.b(this.minimapBoundsRect, this.borderPaint);
         for (StrategicPoint strategicPoint : this.strategicPoints) {
             if (strategicPoint.isVisible) {
+                // RWX 1.2.2：资源点白点兜底钳制。战略点坐标来自 res_pool 地格，正常都在图内；
+                // 但只要 screenX/screenY 落在缩略图矩形外（地图未就绪、坐标越界、缩略图尺寸刚变过），
+                // 这个 2x2 实心方块就会被画到战场画面上，正是用户看到的“白点溢出”。
+                if (strategicPoint.screenX < this.x || strategicPoint.screenX > this.x + this.width
+                        || strategicPoint.screenY < this.y || strategicPoint.screenY > this.y + this.height) {
+                    continue;
+                }
                 this.tempDrawRect.a(strategicPoint.screenX, strategicPoint.screenY, strategicPoint.screenX + 2, strategicPoint.screenY + 2);
                 graphicsEngine.b(this.tempDrawRect, this.strategicPointPaint);
             }
@@ -1016,7 +1023,8 @@ public class Minimap {
                     BaseUnit baseUnit = minimapTrackedUnit.unit;
                     Point pointWorldToScreen = worldToScreen(baseUnit.posX, baseUnit.posY);
                     if (!baseUnit.a(pointWorldToScreen.worldX, pointWorldToScreen.worldY)) {
-                        graphicsEngine.a(pointWorldToScreen.worldX, pointWorldToScreen.worldY, 4.0f, baseUnit.team.teamColorPaint);
+                        // RWX 1.2.2：同核武标识，圆点是画刷不是精灵，必须钳制在缩略图矩形内。
+                        graphicsEngine.a(clampX(pointWorldToScreen.worldX), clampY(pointWorldToScreen.worldY), 4.0f, baseUnit.team.teamColorPaint);
                     }
                 }
             }

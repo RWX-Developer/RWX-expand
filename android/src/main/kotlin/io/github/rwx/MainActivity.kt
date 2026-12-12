@@ -57,6 +57,16 @@ class MainActivity : ComponentActivity(), PlatformFilePickerHost, KoinComponent 
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             visibility = View.GONE
+            // RWX（回退）：这里曾经设过 isClickable / isFocusable / isFocusableInTouchMode = true，
+            // 想靠「Compose 层自己吃掉空白处的按下」避免手势在 Compose 与原生 View 间换目标。
+            // 实测副作用更大：ViewGroup 一旦 clickable，空白处（以及 Compose 里没有命中可交互节点
+            // 的区域）会被 ComposeView 的 onTouchEvent 整段吞掉并 consume，随后的 DOWN 不再下发给
+            // 下面的原生游戏 View，鼠标/触屏点击在界面上表现为「点了没反应」。
+            // 现在恢复默认（不可点击），交给正常的「子 View 先命中、未命中就交给下一层」派发：
+            //   - 命中 Compose 按钮 → Compose 消费
+            //   - 空白处 → ComposeView 返回 false → 落到原生游戏 View，
+            //     而它的 OnTouchListener 在 overlay 可见时也返回 false ⇒ 整段手势丢弃，不会误操作游戏
+            // 触屏真正的修复点在 AndroidGameSession：放行判据只看 composeView 是否可见。
         }
         composeOverlay = AndroidComposeOverlay(
             initialState = AppUiState(composeEnabled = true, loading = LoadingUiState()),

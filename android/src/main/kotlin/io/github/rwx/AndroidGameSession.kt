@@ -56,6 +56,14 @@ internal class AndroidGameSession(
     @Volatile
     private var requestedPausedBackground = false
 
+    /** 触屏探针输出计数（每个进程最多 20 行，避免刷屏）。 */
+    @Volatile
+    private var rwxTouchProbeCount = 0
+
+    /** 触屏探针开关：rwx-flags.txt 写 RWX_TOUCH_PROBE=1 才开（默认关，正式包不挂探针）。 */
+    @Volatile
+    private var rwxTouchProbeEnabled = io.github.rwx.probe.RwxFlags.isOn("RWX_TOUCH_PROBE")
+
     private var pausedForResumeBackground = false
     private var resumeBackgroundFrameReady = false
 
@@ -162,11 +170,17 @@ internal class AndroidGameSession(
                 isFocusableInTouchMode = !requestedOverlay
                 setOnTouchListener { _, event ->
                     // RWX：菜单/弹窗（Compose overlay）在前时，原生游戏 View 绝不能吞掉触摸。
-                    // 某些真机上 Compose Dialog 是独立 window，窗口焦点变化时触摸会落到原生
-                    // View 上；旧版无条件 return true 会把这些事件吃掉，导致模组/导入界面
-                    // “看得见点不动”。overlay 在前时返回 false，让事件分发给上层 Compose；
-                    // 只有游戏中（overlay 隐藏）才喂给游戏并消费。
-                    if (requestedOverlay && (composeView?.isVisible == true)) {
+                    // 注意只看 Compose 是否真的可见，不再依赖 requestedOverlay —— 后者由帧线程
+                    // 异步推过来，和可见性存在竞态；竞态期间吞掉 DOWN 会让整段手势都归游戏，
+                    // 表现为 Compose 页面“几乎点不动”。
+                    if (composeView?.isVisible == true) {
+                        if (rwxTouchProbeEnabled && event.actionMasked == MotionEvent.ACTION_DOWN && rwxTouchProbeCount < 20) {
+                            rwxTouchProbeCount++
+                            RwxFullProbe.out(
+                                "RWX_TOUCH_PROBE gameview DOWN while composeVisible x=${event.x} y=${event.y}" +
+                                    " requestedOverlay=$requestedOverlay -> pass through"
+                            )
+                        }
                         false
                     } else {
                         handleMotionEvent(event)

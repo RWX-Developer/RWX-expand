@@ -113,6 +113,20 @@ public final class PathEngine {
         return a(a(unitMovementType), i2, i3, true);
     }
 
+    /**
+     * RWX：只看地形本身（山崖/大物体/水/熔岩/阻挡等级）是否挡路，
+     * 不含建筑和单位。陆军工厂和山地保持间距时要排除自家墙的干扰。
+     */
+    public boolean isTileHardTerrain(UnitMovementType unitMovementType, int tileX, int tileY) {
+        if (!this.tileMap.isInBounds(tileX, tileY)) {
+            return true;
+        }
+        // b() 走的是忽略 e[]（建筑/大型单位占位）后的查询，保留 d[]（地形）与 f[]（单位代价）。
+        // 普通阻挡 && 忽略占位后仍阻挡，才说明是山崖/水/熔岩这类地形本身不能走。
+        return isTileBlockedForMovement(unitMovementType, tileX, tileY)
+                && b(unitMovementType, tileX, tileY);
+    }
+
     public boolean a(PathCostMap pathCostMap, int i2, int i3) {
         return a(pathCostMap, i2, i3, false);
     }

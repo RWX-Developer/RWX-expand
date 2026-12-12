@@ -11,6 +11,9 @@ import com.corrodinggames.rts.game.units.actions.PopupQueueAction;
 import com.corrodinggames.rts.game.units.air.AmphibiousJet;
 import com.corrodinggames.rts.game.units.buildings.*;
 import com.corrodinggames.rts.game.units.custom.CustomUnitConfig;
+import com.corrodinggames.rts.game.units.custom.logic.BuildType;
+import com.corrodinggames.rts.game.units.custom.logic.CustomAction;
+import com.corrodinggames.rts.game.units.custom.logic.CustomActionDef;
 import com.corrodinggames.rts.game.units.custom.logicBooleans.VariableScope;
 import com.corrodinggames.rts.game.units.custom.price.UnitPrice;
 import com.corrodinggames.rts.game.units.sea.AttackSubmarine;
@@ -1061,8 +1064,31 @@ public final class AIController extends PlayerTeam {
         return false;
     }
 
+    /**
+     * RWX：这个单位是不是建造者。建造者永不参战——即使它本身也能攻击，
+     * 也不编进战斗组、不接攻击/攻击移动命令。含海军建造者（不能像
+     * {@code rwxIsBuilderCapable} 那样排除 WATER，否则海军工程船会被当成战斗单位）。
+     */
+    public boolean isBuilderUnit(BaseUnit baseUnit) {
+        if (!(baseUnit instanceof OrderableUnit)) {
+            return false;
+        }
+        UnitType t = baseUnit.r();
+        if (t == null || !t.m()) {
+            return false;
+        }
+        if (t instanceof CustomUnitConfig && ((CustomUnitConfig) t).disableUse) {
+            return false;
+        }
+        return true;
+    }
+
     /* JADX INFO: renamed from: h */
     public boolean isCombatCustomUnit(BaseUnit baseUnit) {
+        if (isBuilderUnit(baseUnit)) {
+            // 建造者不是战斗单位，哪怕它挂了武器。
+            return false;
+        }
         if (baseUnit instanceof OrderableUnit) {
             OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
             if (!orderableUnit.bI() && orderableUnit.canAttack() && !isNonCombatCustomUnit(orderableUnit) && !orderableUnit.canUnitAttack()) {
@@ -1239,6 +1265,11 @@ public final class AIController extends PlayerTeam {
         io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSzG);
         for (int rwxIxG = 0; rwxIxG < rwxSzG; rwxIxG++) {
             BaseUnit baseUnit = rwxArG[rwxIxG];
+            if (baseUnit == null) {
+                // RWX：快照不变式是 [0,size) 非空；这里再兜一层，
+                // 万一重建中途被读到也不会把整局崩掉（曾因此 NPE 崩在换图重进）。
+                continue;
+            }
             if (baseUnit.team == playerTeam && ((baseUnit instanceof CommandCenter) || baseUnit.isTargetable)) {
                 return baseUnit;
             }
@@ -1249,6 +1280,9 @@ public final class AIController extends PlayerTeam {
         io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSzG2);
         for (int rwxIxG2 = 0; rwxIxG2 < rwxSzG2; rwxIxG2++) {
             BaseUnit baseUnit2 = rwxArG2[rwxIxG2];
+            if (baseUnit2 == null) {
+                continue;
+            }
             if (baseUnit2.team == playerTeam && baseUnit2.isBuilder) {
                 return baseUnit2;
             }
@@ -1265,6 +1299,10 @@ public final class AIController extends PlayerTeam {
         if (this.canBuild || this.enableScouting) {
             return;
         }
+        // RWX：开局定阵营/专精。必须放在经济门槛和管理节流之前——
+        // 「选择阵营 / 选择专精」是唯一能变成基地的单位，不执行它就没有基地、没有收入，
+        // 于是 hasCredits(4100) 永远不成立、整局都不动（用户报的「AI 不选阵营不进行行动」）。
+        rwxIssueStartingChoice();
         if (!gameEngine.networkEngine.networkGameActive || (gameEngine.networkEngine.isServer && !gameEngine.replayEngine.j())) {
             if (this.aiUnitManagementTimer > 0.0f) {
                 this.aiUnitManagementTimer -= f;
@@ -1359,14 +1397,17 @@ public final class AIController extends PlayerTeam {
                     rwxZT2 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_SCAN, rwxZT2);
                     baseZone3.updateZoneStrategy(baseZone3.resourceScore);
                     rwxZT2 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_STRAT, rwxZT2);
-                    if (System.getenv("RWX_AI_DIAG") != null) {
+                    // RWX：诊断开关原来只看环境变量，安卓端 System.getenv 恒为 null，
+                    // 于是真机上这条诊断永远不跑——安卓出问题时我们拿不到任何 zone 数据。
+                    // 现在环境变量 → rwx-flags.txt 两级都认，安卓写一行 rwx-flags.txt 就能开。
+                    if (io.github.rwx.probe.RwxFlags.resolve("RWX_AI_DIAG", "RWX_AI_DIAG") != null) {
                         OrderableUnit rwxDiagBuilder = baseZone3.findAvailableBuilderForDiag();
                         UnitType rwxDiagWant = baseZone3.getBestBuildingToBuild();
-                        String rwxDiagLine = "RWX_ZONE primary=" + baseZone3.isPrimary + " combat=" + baseZone3.numberOfCombatUnits + " inZone=" + baseZone3.unitsInZoneSize() + " who=[" + baseZone3.zoneUnitNames() + "] builder=" + (rwxDiagBuilder == null ? "null" : rwxDiagBuilder.r().getUnitTypeDescriptionShort()) + " want=" + (rwxDiagWant == null ? "null" : rwxDiagWant.getUnitTypeDescriptionShort()) + " prio=" + baseZone3.lastFoundBuildingPriority;
-                        try {
-                            java.nio.file.Files.writeString(java.nio.file.Path.of("logs", "rwx-ai-diag.log"), rwxDiagLine + System.lineSeparator(), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-                        } catch (Exception ignored) {
-                        }
+                        String rwxDiagLine = "RWX_ZONE primary=" + baseZone3.isPrimary + " combat=" + baseZone3.numberOfCombatUnits + " inZone=" + baseZone3.unitsInZoneSize() + " who=[" + baseZone3.zoneUnitNames() + "] builder=" + (rwxDiagBuilder == null ? "null" : rwxDiagBuilder.r().getUnitTypeDescriptionShort()) + " want=" + (rwxDiagWant == null ? "null" : rwxDiagWant.getUnitTypeDescriptionShort()) + " prio=" + baseZone3.lastFoundBuildingPriority + " refused=" + baseZone3.rwxBuildRefusedTotal();
+                        // RWX：原来写 logs/rwx-ai-diag.log 用的是 java.nio.file（Files.writeString/Path.of），
+                        // 安卓上这套 API 未必存在（要靠 desugaring），一跑就抛。
+                        // 改走引擎日志：安卓写 rwx.log、PC 写 rwx-prof.log，两端都能看。
+                        GameEngine.log(rwxDiagLine);
                     }
                     baseZone3.resourceScore = 0.0f;
                 }
@@ -1421,6 +1462,227 @@ public final class AIController extends PlayerTeam {
         Command commandNewCommandForTeam = GameEngine.getInstance().commandController.newCommandForTeam(this);
         commandNewCommandForTeam.addUnitToCommand(orderableUnit);
         commandNewCommandForTeam.setActionId(actionId);
+    }
+
+    /* ---------------- 开局定阵营 / 定专精 ---------------- */
+
+    /** 上次扫描开局选择器的 tick。 */
+    private long rwxStartingChoiceTick = -1L;
+    /** 已经成功下发过选择令；之后不再扫描。 */
+    private boolean rwxStartingChoiceDone = false;
+    /** 选择日志条数（限流）。 */
+    private int rwxStartingChoiceLogs = 0;
+    /** 未满足可用条件的诊断日志条数（限流）。 */
+    private int rwxStartingChoiceBlockLogs = 0;
+
+    /**
+     * 开局定阵营 / 定专精。
+     *
+     * <p>模组的「选择阵营 / 选择专精」是一个建筑型单位，它的 convertTo 动作会把自己换成
+     * 真正的基地并顺带刷出开局建筑。它是整局唯一的产能来源。
+     *
+     * <p>问题不是动作看不见或不可用 —— 动作就在 AI 的可选列表里。问题是没有任何一条
+     * <em>自动选择</em>路径会挑中它：
+     * <ul>
+     *   <li>{@code ai_isHighPriority} 那条只在部分选择器上标了；</li>
+     *   <li>{@code cm()/aiUpgradePriority} 那条整块都在
+     *       {@code hasCredits(4100)} 门槛里，而开局只有 4000 且没有收入，
+     *       于是永远进不去 —— 这就是「AI 不选阵营、不进行任何行动」的死锁。</li>
+     * </ul>
+     *
+     * <p>这里单独走一条路：只要本队还有「开局选择器」，就从它自己的可选动作里
+     * 挑 convertTo 建筑的那个并下发，不看经济门槛、不看管理节流。
+     * 重复下发由动作自身的入队计数挡住，选完之后单位类型变了自然不再扫。
+     */
+    private void rwxIssueStartingChoice() {
+        if (this.rwxStartingChoiceDone) {
+            return;
+        }
+        GameEngine gameEngine = GameEngine.getInstance();
+        if (gameEngine == null || gameEngine.currentTick < 2) {
+            return;
+        }
+        long tick = gameEngine.currentTick;
+        if (this.rwxStartingChoiceTick >= 0L && tick - this.rwxStartingChoiceTick < 8L) {
+            return;
+        }
+        this.rwxStartingChoiceTick = tick;
+        BaseUnit[] rwxAr = rwxTeamUnits();
+        int rwxSz = Math.min(this.rwxSnapSize, rwxAr.length);
+        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz);
+        // 两趟：先找模组明确标了 isPickableStartingUnit 的「选择阵营」，
+        // 找不到再看其它免费 convertTo 建筑的选择器（例如「选择专精MC」）。
+        // 这样即使队里同时有普通基地，也不会误把它的升级动作当成选阵营。
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < rwxSz; i++) {
+                BaseUnit baseUnit = rwxAr[i];
+                if (baseUnit == null || baseUnit.team != this || baseUnit.isDead || !baseUnit.isAlive()) {
+                    continue;
+                }
+                if (!(baseUnit instanceof OrderableUnit)) {
+                    continue;
+                }
+                UnitType unitType = baseUnit.r();
+                if (unitType == null || !RwxFactoryKind.isStartingChooser(unitType)) {
+                    continue;
+                }
+                // pass 0 只认模组显式标了「开局可选」的单位；pass 1 收其余选择器
+                if ((RwxFactoryKind.isPickableStartingChooser(unitType) ? 0 : 1) != pass) {
+                    continue;
+                }
+                OrderableUnit orderable = (OrderableUnit) baseUnit;
+                ArrayList<AbstractUnitAction> actions;
+                try {
+                    actions = orderable.getAvailableActions();
+                } catch (RuntimeException ignored) {
+                    continue;
+                }
+                if (actions == null) {
+                    continue;
+                }
+                for (AbstractUnitAction action : actions) {
+                    if (!(action instanceof CustomAction)) {
+                        continue;
+                    }
+                    CustomActionDef def = ((CustomAction) action).actionDef;
+                    if (def == null || def.actionType != BuildType.convert || def.convertTo == null) {
+                        continue;
+                    }
+                    UnitType target;
+                    try {
+                        target = def.convertTo.c();
+                    } catch (RuntimeException ignored) {
+                        continue;
+                    }
+                    if (target == null || !target.isBuildingUnit()) {
+                        continue;
+                    }
+                    // 只作为安全检查：模组这关的动作本来就在 AI 可选列表里，
+                    // 卡住的原因是没人自动挑它，不是 isVisible。canAfford 顺带挡住重复入队。
+                    boolean rwxVisible;
+                    boolean rwxAfford;
+                    try {
+                        rwxVisible = action.b(baseUnit);
+                        rwxAfford = action.canAfford(baseUnit, false);
+                    } catch (RuntimeException ignored) {
+                        continue;
+                    }
+                    if (!rwxVisible || !rwxAfford) {
+                        // 诊断用：万一某个选择器的动作确实不可用，能看出是条件判 false
+                        // 还是价格不够 / 已经入队。正常情况下这行不该出现。
+                        if (this.rwxStartingChoiceBlockLogs < 12) {
+                            this.rwxStartingChoiceBlockLogs++;
+                            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION_BLOCK unit="
+                                    + unitType.getUnitTypeDescriptionShort()
+                                    + " action=" + action.getActionIdString()
+                                    + " visible=" + rwxVisible + " afford=" + rwxAfford);
+                        }
+                        continue;
+                    }
+                    if (issueUnitAction(orderable, action)) {
+                        this.rwxStartingChoiceDone = true;
+                        if (this.rwxStartingChoiceLogs < 12) {
+                            this.rwxStartingChoiceLogs++;
+                            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION unit="
+                                    + unitType.getUnitTypeDescriptionShort()
+                                    + " action=" + action.getActionIdString()
+                                    + " -> " + target.getUnitTypeDescriptionShort());
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /* ---------------- 升级机会：按可升级建筑数与选项造价，不看收入 ---------------- */
+
+    private static final int RWX_UPGRADE_BASE_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_UPGRADE_BASE_PCT", 12, 0, 100);
+    private static final int RWX_UPGRADE_PER_BUILDING_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_UPGRADE_PER_BUILDING_PCT", 12, 0, 50);
+    private static final int RWX_UPGRADE_PRICE_SCALE =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_UPGRADE_PRICE_SCALE", 4000, 1, 1000000);
+    private static final int RWX_UPGRADE_MAX_PRICE_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_UPGRADE_MAX_PRICE_PCT", 70, 0, 100);
+    private static final int RWX_UPGRADE_MAX_PCT =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_UPGRADE_MAX_PCT", 90, 1, 100);
+    /** 每次评估最多下发几个升级令，避免一帧把全队资源吃光。 */
+    private static final int RWX_UPGRADE_MAX_PER_TICK = 4;
+    private static int rwxUpgradeLogCount = 0;
+
+    /**
+     * 统计本队当前可用的升级选项。
+     *
+     * <p>判据只有两个：能升级的建筑有几个、这些选项加起来多贵。
+     * <b>不看存款 / 收入</b>——原来整段挂在 hasCredits(4100) 上，
+     * 开局 4000 且没收入时永远进不去，AI 因此不升级也不选阵营。
+     *
+     * @return {@code [可升级建筑数, 选项加权资源造价总和]}
+     */
+    private float[] rwxUpgradeOpportunity() {
+        float[] out = new float[]{0.0f, 0.0f};
+        BaseUnit[] arr = rwxTeamUnits();
+        int n = Math.min(this.rwxSnapSize, arr.length);
+        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, n);
+        for (int i = 0; i < n; i++) {
+            BaseUnit u = arr[i];
+            if (u == null || u.team != this || u.isDead || !u.isAlive()
+                    || !(u instanceof OrderableUnit)) {
+                continue;
+            }
+            OrderableUnit ou = (OrderableUnit) u;
+            ActionId id = ou.cm();
+            if (!AbstractUnitAction.isActionIdSpecified(id)) {
+                continue;
+            }
+            AbstractUnitAction action;
+            try {
+                action = ou.validateActionId(id);
+            } catch (RuntimeException ignored) {
+                continue;
+            }
+            if (action == null || action.isAiDisabled(ou)
+                    || action.getActionType() == ActionType.targetGround
+                    || !action.b(ou) || !action.canAfford(u, false)) {
+                continue;
+            }
+            out[0] += 1.0f;
+            out[1] += rwxActionPriceScore(action);
+        }
+        return out;
+    }
+
+    /** 动作的加权资源造价：credits + 自定义资源 × 稀缺权重，只做数值折算，不读收入。 */
+    private static float rwxActionPriceScore(AbstractUnitAction action) {
+        if (action == null) {
+            return 0.0f;
+        }
+        double cost = 0.0d;
+        UnitPrice[] prices = new UnitPrice[]{action.getPrice(), action.getAdditionalCost()};
+        for (UnitPrice price : prices) {
+            if (price == null) {
+                continue;
+            }
+            cost += Math.max(0.0d, price.b);
+            if (price.k != null && price.k.b != null) {
+                Object[] entries = price.k.b.a();
+                int size = Math.min(price.k.b.size, entries == null ? 0 : entries.length);
+                for (int i = 0; i < size; i++) {
+                    Object entry = entries[i];
+                    if (entry instanceof com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) {
+                        com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry res =
+                                (com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) entry;
+                        // 与 AiEconomy 用同一套权重：模组标了 valueInStats 的稀缺资源更贵
+                        cost += Math.max(0.0d, res.b) * AiEconomy.resourceWeight(res.a);
+                    }
+                }
+            }
+        }
+        if (cost > 1000000.0d) {
+            cost = 1000000.0d;
+        }
+        return (float) cost;
     }
 
     /* JADX INFO: renamed from: l */
@@ -1685,11 +1947,14 @@ public final class AIController extends PlayerTeam {
                     }
                 }
             }
-            if (hasCredits(4100.0d) || this.resourceMultiplierInsane > 2400.0f || this.constructingBaseCount == 0) {
+        }
+
+            // RWX：高优先级动作（含模组标了 ai_isHighPriority 的开局选择）不受升级机会门槛限制
+            {
                 // RWX：1655：本队快照替代全场遍历（谓词保留作保险）
                 BaseUnit[] rwxAr1655 = rwxTeamUnits();
                 int rwxSz1655 = Math.min(this.rwxSnapSize, rwxAr1655.length);
-        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz1655);
+                io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz1655);
                 for (int rwxIx1655 = 0; rwxIx1655 < rwxSz1655; rwxIx1655++) {
                     BaseUnit baseUnit5 = rwxAr1655[rwxIx1655];
                     if (baseUnit5.team == this && (baseUnit5 instanceof OrderableUnit)) {
@@ -1708,105 +1973,76 @@ public final class AIController extends PlayerTeam {
                         }
                     }
                 }
-                boolean z3 = false;
-                if (hasCredits(30000.0d)) {
-                    z3 = true;
+            }
+            // RWX：升级权重 = 可升级建筑数（正向）+ 选项造价总和（负向），不看收入 / 存款
+            float[] rwxUpgrade = rwxUpgradeOpportunity();
+            if (rwxUpgrade[0] > 0.0f) {
+                float rwxChance = RWX_UPGRADE_BASE_PCT
+                        + Math.min(12.0f, rwxUpgrade[0]) * RWX_UPGRADE_PER_BUILDING_PCT
+                        - Math.min(RWX_UPGRADE_MAX_PRICE_PCT,
+                                (rwxUpgrade[1] / RWX_UPGRADE_PRICE_SCALE) * 10.0f);
+                if (rwxChance < 3.0f) {
+                    rwxChance = 3.0f;
                 }
-                // RWX：1676：本队快照替代全场遍历（谓词保留作保险）
+                if (rwxChance > RWX_UPGRADE_MAX_PCT) {
+                    rwxChance = RWX_UPGRADE_MAX_PCT;
+                }
+                int rwxIssued = 0;
                 BaseUnit[] rwxAr1676 = rwxTeamUnits();
                 int rwxSz1676 = Math.min(this.rwxSnapSize, rwxAr1676.length);
-        io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz1676);
+                io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz1676);
                 for (int rwxIx1676 = 0; rwxIx1676 < rwxSz1676; rwxIx1676++) {
                     BaseUnit baseUnit6 = rwxAr1676[rwxIx1676];
                     if (baseUnit6.team == this && (baseUnit6 instanceof OrderableUnit)) {
                         OrderableUnit orderableUnit5 = (OrderableUnit) baseUnit6;
                         ActionId actionIdCm = orderableUnit5.cm();
-                        if (AbstractUnitAction.isActionIdSpecified(actionIdCm)) {
-                            float fCn = orderableUnit5.getAiUpgradePriority();
-                            if (fCn < 0.0f) {
-                                fCn = 6.0f;
-                                z = false;
-                            } else {
-                                z = true;
+                        if (!AbstractUnitAction.isActionIdSpecified(actionIdCm)) {
+                            continue;
+                        }
+                        if (Utility.getRandomInt(100) >= rwxChance) {
+                            continue;
+                        }
+                        // RWX：不再随机换一个动作。前面机会评估统计的就是 cm() 指向的
+                        // 那个可升级选项；换令后 validateActionId 往往变成另一个不可用的动作，
+                        // 结果机会算到了、令却一次也没发出去（压测里 chance=19% 仍 issued=0）。
+                        boolean z4 = false;
+                        AbstractUnitAction abstractUnitActionA = orderableUnit5.validateActionId(actionIdCm);
+                        if (abstractUnitActionA != null) {
+                            if (abstractUnitActionA.isAiDisabled(orderableUnit5)) {
+                                z4 = true;
                             }
-                            if (fCn == 0.0f) {
-                                continue;
-                            } else {
-                                int randomInt = Utility.getRandomInt(100);
-                                float f2 = 100.0f - fCn;
-                                if (z3) {
-                                    f2 -= 4.0f;
-                                }
-                                if (!z) {
-                                    if (baseUnit6.r().p() && i9 > 0) {
-                                        f2 = 50.0f;
-                                    }
-                                    if (i7 > 0 && i6 == 0) {
-                                        f2 = 99.0f;
-                                        if (baseUnit6 instanceof AirFactory) {
-                                            f2 = 40.0f;
-                                        }
-                                    }
-                                }
-                                if (f2 < 10.0f) {
-                                    f2 = 10.0f;
-                                }
-                                if (((float) randomInt) > f2) {
-                                    if (orderableUnit5.getUnitAIPathfindTarget()) {
-                                    }
-                                    if (Utility.getRandomInt(100) > 50) {
-                                        orderableUnit5.clearAndAddAction(this.unitsToProcess);
-                                        if (this.unitsToProcess.size() != 0) {
-                                            actionIdCm = (ActionId) this.unitsToProcess.get(Utility.randomInt(this.unitsToProcess.size()));
-                                        }
-                                    }
-                                    boolean z4 = false;
-                                    AbstractUnitAction abstractUnitActionA = orderableUnit5.validateActionId(actionIdCm);
-                                    if (abstractUnitActionA != null) {
-                                        if (abstractUnitActionA.isAiDisabled(orderableUnit5)) {
-                                            z4 = true;
-                                        }
-                                        if (abstractUnitActionA.getActionType() == ActionType.targetGround) {
-                                            z4 = true;
-                                        }
-                                        if (!abstractUnitActionA.b(orderableUnit5)) {
-                                            z4 = true;
-                                        }
-                                        if (!abstractUnitActionA.canAfford((BaseUnit) orderableUnit5, false)) {
-                                            z4 = true;
-                                        }
-                                    } else {
-                                        z4 = true;
-                                    }
-                                    if (!z4) {
-                                        issueCommand(orderableUnit5, actionIdCm);
-                                        processAIVariable(orderableUnit5, abstractUnitActionA.getPrice(), true);
-                                        this.resourceMultiplierHard = 900.0f;
-                                        this.resourceMultiplierInsane = 0.0f;
-                                        if (!z3) {
-                                            break;
-                                        }
-                                        if (hasCredits(40000.0d)) {
-                                            if (Utility.getRandomInt(100) > 95) {
-                                                break;
-                                            }
-                                        } else if (Utility.getRandomInt(100) > 80) {
-                                            break;
-                                        }
-                                    } else {
-                                        continue;
-                                    }
-                                } else {
-                                    continue;
-                                }
+                            if (abstractUnitActionA.getActionType() == ActionType.targetGround) {
+                                z4 = true;
+                            }
+                            if (!abstractUnitActionA.b(orderableUnit5)) {
+                                z4 = true;
+                            }
+                            if (!abstractUnitActionA.canAfford((BaseUnit) orderableUnit5, false)) {
+                                z4 = true;
                             }
                         } else {
-                            continue;
+                            z4 = true;
+                        }
+                        if (!z4) {
+                            issueCommand(orderableUnit5, actionIdCm);
+                            processAIVariable(orderableUnit5, abstractUnitActionA.getPrice(), true);
+                            this.resourceMultiplierHard = 900.0f;
+                            this.resourceMultiplierInsane = 0.0f;
+                            rwxIssued++;
+                            if (rwxIssued >= RWX_UPGRADE_MAX_PER_TICK) {
+                                break;
+                            }
                         }
                     }
                 }
+                if (rwxUpgradeLogCount < 8) {
+                    rwxUpgradeLogCount++;
+                    io.github.rwx.probe.RwxFullProbe.out("RWX_AI_UPGRADE chance=" + (int) rwxChance
+                            + " count=" + (int) rwxUpgrade[0]
+                            + " priceSum=" + (int) rwxUpgrade[1]
+                            + " issued=" + rwxIssued);
+                }
             }
-        }
         for (AIStrategyNode aIStrategyNode3 : this.strategyNodes) {
             if (aIStrategyNode3 instanceof AIUnitGroupBase) {
                 ((AIUnitGroupBase) aIStrategyNode3).updateCore(f);
@@ -2153,7 +2389,8 @@ public final class AIController extends PlayerTeam {
                         int size3 = size; // RWX：同上
                         for (int i8 = 0; i8 < size3; i8++) {
                             BaseUnit baseUnit7 = baseUnitArrA[i8];
-                            if (baseUnit7.team == this && (baseUnit7 instanceof OrderableUnit)) {
+                            if (baseUnit7.team == this && (baseUnit7 instanceof OrderableUnit)
+                                    && !isBuilderUnit(baseUnit7)) {
                                 OrderableUnit orderableUnit4 = (OrderableUnit) baseUnit7;
                                 if (!orderableUnit4.isActive && canUnitEngageTarget(orderableUnit4, randomEnemyUnit)) {
                                     if (i <= 0) {
@@ -2177,6 +2414,11 @@ public final class AIController extends PlayerTeam {
     /* JADX INFO: renamed from: i */
     public boolean isEligibleUnitForRandomSelection(BaseUnit baseUnit) {
         if (baseUnit.u() || baseUnit.t() || baseUnit.canNotBeGivenOrdersByPlayer() || baseUnit.isAIUnit) {
+            return false;
+        }
+        // 建造者不参与随机选兵（战斗集结/狩猎组/攻击移动都走这里）。
+        // 建造侧 findBuilderForUnitType 另有 || rwxIsBuilderCapable 兜底，不受影响。
+        if (isBuilderUnit(baseUnit)) {
             return false;
         }
         return true;

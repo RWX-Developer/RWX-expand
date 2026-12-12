@@ -659,6 +659,20 @@ public abstract class BaseUnit extends SizedObject {
         return a;
     }
 
+    /**
+     * RWX：当前注册表里的全部单位类型（核心单位 + 已启用模组单位）。
+     *
+     * <p>注意和 {@link #getGlobalUnitList()} 的区别：后者是<em>场上活单位</em>，开局和模组
+     * 刚加载时为空；工厂分类缓存要预热的是<em>原型</em>，必须走这张原型表，否则预热数量永远是 0。
+     */
+    public static java.util.Set<UnitType> getRegisteredUnitTypes() {
+        java.util.Set<UnitType> out = new java.util.HashSet<UnitType>();
+        if (bG != null) {
+            out.addAll(bG.keySet());
+        }
+        return out;
+    }
+
     public static void bG() {
         a.a();
     }
@@ -1513,8 +1527,53 @@ public abstract class BaseUnit extends SizedObject {
         return true;
     }
 
+    // ===== RWX 1.2.2：地图外单位剔除（资源点白点溢出）=====
+    // 症状：地图边界外的资源点/单位依然被画出来，战场灰底上出现孤立白点，小地图上白点溢出缩略图矩形。
+    // 根因不是绘制坐标算错，是可见性判定没查地图边界：
+    //   1) a(GameEngine) 只按可见世界矩形裁剪，越界单位照样进 renderList；
+    //   2) d(PlayerTeam) 的迷雾判定把 isInBounds 包在条件里，越界时直接 return true（可见），
+    //      而小地图 updateElementPositions() 走的正是 isVisibleToLocalPlayer() → d()，
+    //      于是越界单位的点被 worldToScreen 算到缩略图外面。
+    // 这里在可见性统一入口加边界闸：中心格越界就不画（只影响可见性/小地图，不影响模拟）。
+    private static int rwxCullOutOfMapState; // 0=未判定 1=开 2=关
+    private static int rwxOobLogCount;
+
+    private static boolean rwxCullOutOfMapEnabled() {
+        if (rwxCullOutOfMapState == 0) {
+            if (!io.github.rwx.probe.RwxFlags.isLoaded()) {
+                return true; // 开关文件还没读到：先按默认开，但不固化
+            }
+            rwxCullOutOfMapState = io.github.rwx.probe.RwxFlags.isOnDefault("RWX_CULL_OOB", true) ? 1 : 2;
+        }
+        return rwxCullOutOfMapState == 1;
+    }
+
+    private boolean rwxIsOutsideMap() {
+        if (!rwxCullOutOfMapEnabled()) {
+            return false;
+        }
+        TileMap tileMap = GameEngine.getInstance().tileMap;
+        if (tileMap == null || tileMap.tileScaleX <= 0.0f || tileMap.tileScaleY <= 0.0f) {
+            return false;
+        }
+        int tileX = (int) (this.posX * tileMap.tileScaleX);
+        int tileY = (int) (this.posY * tileMap.tileScaleY);
+        if (tileMap.isInBounds(tileX, tileY)) {
+            return false;
+        }
+        if (rwxOobLogCount < 12) {
+            rwxOobLogCount++;
+            GameEngine.log("RWX_OOB_UNIT type=" + r() + " x=" + ((int) this.posX) + " y=" + ((int) this.posY)
+                    + " tile=" + tileX + "," + tileY + " map=" + tileMap.tileCountX + "x" + tileMap.tileCountY);
+        }
+        return true;
+    }
+
     @Override // com.corrodinggames.rts.gameFramework.GameObject
     public boolean a(GameEngine gameEngine) {
+        if (rwxIsOutsideMap()) {
+            return false;
+        }
         if (!gameEngine.bufferedVisibleWorldRectF.b(this.posX, this.posY) || this.transportContainer != null) {
             return false;
         }
@@ -1534,6 +1593,9 @@ public abstract class BaseUnit extends SizedObject {
     }
 
     public boolean d(PlayerTeam playerTeam) {
+        if (rwxIsOutsideMap()) {
+            return false;
+        }
         TileMap tileMap = GameEngine.getInstance().tileMap;
         if ((this.team != playerTeam || this.parentEntity != null) && tileMap.fogEnabled && playerTeam.fogOfWarData != null) {
             tileMap.setCursorTileIndexFromWorldPoint(this.posX, this.posY);

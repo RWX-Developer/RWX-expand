@@ -70,6 +70,10 @@ public final class LayerBufferManager {
     /* JADX INFO: renamed from: p */
     int redrawFrameCounter = 0;
 
+    /** 惰性初始化失败后的退避帧数，避免每帧重试并刷日志。 */
+    int lazyInitRetryFrames = 0;
+    boolean lazyInitFailureLogged = false;
+
     public void bindGraphicsBackend(GraphicsEngine graphicsEngine) {
         if (graphicsEngine == null || this.graphicsBackend == graphicsEngine) {
             return;
@@ -853,6 +857,31 @@ public final class LayerBufferManager {
 
     /* JADX INFO: renamed from: a */
     public void setRenderScale(float f) {
+        // RWX：缓冲区可能是「刚换过但还没建」的状态。
+        // 重载模组/重开一局都会整体替换 TileMap.layerBufferManager（新实例 gridCells=null），
+        // 而这时候引擎走的是「只画世界」路径（SlickGame.drawWorldOnlyThreadSafe），
+        // gameLoop 里的 TileMap.updateLayerBuffers() 不会执行，于是这里直接对 null 调
+        // scrollGridX → NPE → 渲染线程报 "Slick AWT container failed" → 整屏变白、进局崩溃。
+        // 补一次惰性初始化；建不出来就跳过这一帧的滚动，绝不能抛。
+        if (this.gridCells == null) {
+            if (this.lazyInitRetryFrames > 0) {
+                this.lazyInitRetryFrames--;
+                return;
+            }
+            try {
+                update();
+            } catch (RuntimeException error) {
+                // 后端还没绑好（重载中途）时 update() 会抛；这一帧不画雾层即可，退避后再试。
+                this.lazyInitRetryFrames = 30;
+                if (!this.lazyInitFailureLogged) {
+                    this.lazyInitFailureLogged = true;
+                    GameEngine.log("RWX layerBuffer lazy init deferred: " + error);
+                }
+            }
+            if (this.gridCells == null) {
+                return;
+            }
+        }
         GameEngine gameEngine = GameEngine.getInstance();
         TileMap tileMap = gameEngine.tileMap;
         Long lValueOf = null;

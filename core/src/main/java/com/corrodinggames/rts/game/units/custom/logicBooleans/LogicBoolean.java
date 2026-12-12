@@ -719,6 +719,24 @@ public abstract class LogicBoolean implements Cloneable {
         private float rwxPushedGt = -1.0f;
         private float rwxPushedLt = -1.0f;
 
+        // ===== RWX：范围计数结果缓存 =====
+        /**
+         * 自动触发条件每 2/4/8 tick 求值一次，`numberOfUnitsInTeam(withinRange=400) > 0`
+         * 这类条件每次都要走一遍空间索引。一座静止的炮塔，周围什么都没变，却每轮都重扫。
+         *
+         * <p>指纹（全局对象数 + 自身格坐标 + cap）不变且未超时就复用上次计数，
+         * 详见 {@link io.github.rwx.ai.RwxRangeCountCache}。
+         * 条件节点是配置级共享的，所以缓存按单位实例分槽，由该类内部用 IdentityHashMap 处理。
+         */
+        private io.github.rwx.ai.RwxRangeCountCache rwxRangeCache;
+
+        protected io.github.rwx.ai.RwxRangeCountCache rwxRangeCache() {
+            if (this.rwxRangeCache == null) {
+                this.rwxRangeCache = new io.github.rwx.ai.RwxRangeCountCache();
+            }
+            return this.rwxRangeCache;
+        }
+
         // 解析期由字面量比较节点调用：把外层阈值下推给「计数 与字面量」的计数函数。
         // strOp ∈ {">", ">=", "<", "<="}；==/!= 不调用这里。
         public void rwxPushThreshold(String strOp, float f) {

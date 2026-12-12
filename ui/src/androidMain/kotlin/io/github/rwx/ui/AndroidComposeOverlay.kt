@@ -13,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import io.github.rwx.app.AppAction
 import io.github.rwx.app.AppSession
 import io.github.rwx.ui.component.AppDialog
@@ -184,7 +187,36 @@ internal fun AndroidOverlayContent(
     val dialogStateHolder = rememberSaveableStateHolder()
     val roomStateKey = state.battleRoom?.takeIf { state.screen == AppScreen.BattleRoom }?.let { "BattleRoom:${it.revision}" }
     UiTheme(state.colorSchemeId) {
-        Box(Modifier.fillMaxSize()) {
+        val probeState = rememberUpdatedState(state)
+        val probeCount = remember { intArrayOf(0) }
+        // RWX：触屏探针默认关，rwx-flags.txt 里写 RWX_TOUCH_PROBE=1 才挂。
+        // 它会在根 Box 上常驻一个 pointerInput 节点——虽然只观察不消费，但那是输入链路上
+        // 多出来的一个变量，正式包里不该留着（排查触屏时再按需打开）。
+        val probeEnabled = remember { io.github.rwx.probe.RwxFlags.isOn("RWX_TOUCH_PROBE") }
+        val probeModifier = if (probeEnabled) {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press && probeCount[0] < 30) {
+                            probeCount[0]++
+                            val position = event.changes.firstOrNull()?.position
+                            val snapshot = probeState.value
+                            io.github.rwx.probe.RwxFullProbe.out(
+                                "RWX_TOUCH_PROBE compose DOWN x=${position?.x?.toInt()} y=${position?.y?.toInt()}" +
+                                    " screen=${snapshot.screen} overlay=${snapshot.showComposeOverlay}" +
+                                    " canInteract=${snapshot.canInteractWithScreen}" +
+                                    " dialog=${snapshot.dialog != null} loading=${snapshot.loadingDialog != null}" +
+                                    " density=${density}"
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().then(probeModifier)) {
             val snackbarHostState = remember { SnackbarHostState() }
             LaunchedEffect(state.mods?.noticeRevision) {
                 val mods = state.mods

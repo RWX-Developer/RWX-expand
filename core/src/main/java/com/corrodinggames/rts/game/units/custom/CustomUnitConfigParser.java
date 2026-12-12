@@ -2,6 +2,9 @@ package com.corrodinggames.rts.game.units.custom;
 
 import com.corrodinggames.rts.game.ColorMode;
 import com.corrodinggames.rts.game.PlayerTeam;
+import com.corrodinggames.rts.game.ai.AiEconomy;
+import com.corrodinggames.rts.game.ai.AIStrategyNode;
+import com.corrodinggames.rts.game.ai.RwxFactoryKind;
 import com.corrodinggames.rts.game.units.*;
 import com.corrodinggames.rts.game.units.actions.*;
 import com.corrodinggames.rts.game.units.actions.ActionType;
@@ -297,6 +300,13 @@ public class CustomUnitConfigParser {
 
     /* JADX INFO: renamed from: a */
     public static boolean reloadCustomUnitList(FastArrayList fastArrayList) {
+        // RWX：只有模组配置真的重载了才让 AI 重新判定建筑类型；
+        // 平时直接复用 RwxFactoryKind 的分类缓存，不再每次建造重扫 actionDef。
+        RwxFactoryKind.invalidateCache();
+        // 子类工厂清单变了，基地网格配额也必须按新面积重算。
+        AIStrategyNode.rwxInvalidateLayoutCache();
+        // 资源定义/单位价格随模组重载变化，造价快照也必须一起失效。
+        AiEconomy.invalidateCache();
         GameEngine gameEngine = GameEngine.getInstance();
         boolean z = false;
         boolean z2 = false;
@@ -358,6 +368,8 @@ public class CustomUnitConfigParser {
             }
             CustomUnitConfig.activeConfigs = arrayList2;
         }
+        // 无论本次重载成功还是回退旧配置，都让工厂分类缓存保持预热状态。
+        RwxFactoryKind.precacheFactoryTypes();
         return z3;
     }
 
@@ -678,6 +690,11 @@ public class CustomUnitConfigParser {
     public static void rebuildUnitTypeListsAsync() {
         synchronized (unitConfigLock) {
             rebuildUnitTypeRegistry();
+            // RWX：模组首次读取、热重载、联机单位表同步都走这里。
+            // 注册表就绪后立刻预热 AI 工厂分类与子类面积缓存，避免开局第一次建造才集中重扫。
+            RwxFactoryKind.invalidateCache();
+            AIStrategyNode.rwxInvalidateLayoutCache();
+            RwxFactoryKind.precacheFactoryTypes();
         }
     }
 

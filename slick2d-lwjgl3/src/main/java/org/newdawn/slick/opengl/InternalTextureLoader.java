@@ -61,6 +61,28 @@ public class InternalTextureLoader {
     private boolean holdTextureData;
 
     /**
+     * RWX: 某些 Intel ICD 在 glTexImage2D 返回后仍会短暂引用传入的 direct buffer。
+     * 若该 buffer 恰好被 GC 回收，驱动在 memcpy 时会访问违例并直接终止 JVM（igxelpicd64.dll+0x53bc0）。
+     * 保留最近若干次上传的 buffer 强引用即可规避，且内存开销远小于全局 holdTextureData。
+     * -Drwx.glUploadKeep=0 可关闭。
+     */
+    private static final int RWX_UPLOAD_KEEP = Integer.getInteger("rwx.glUploadKeep", 96).intValue();
+    private final java.util.ArrayDeque<ByteBuffer> rwxRecentUploadBuffers =
+            new java.util.ArrayDeque<ByteBuffer>();
+
+    private void rwxHoldUploadBuffer(ByteBuffer buffer) {
+        if (RWX_UPLOAD_KEEP <= 0 || buffer == null) {
+            return;
+        }
+        synchronized (rwxRecentUploadBuffers) {
+            rwxRecentUploadBuffers.addLast(buffer);
+            while (rwxRecentUploadBuffers.size() > RWX_UPLOAD_KEEP) {
+                rwxRecentUploadBuffers.removeFirst();
+            }
+        }
+    }
+
+    /**
      * Create a new texture loader based on the game panel
      */
     private InternalTextureLoader() {
@@ -342,6 +364,8 @@ public class InternalTextureLoader {
         GL.glTexParameteri(target, GL.GL_TEXTURE_MIN_FILTER, minFilter);
         GL.glTexParameteri(target, GL.GL_TEXTURE_MAG_FILTER, magFilter);
 
+        rwxHoldUploadBuffer(textureBuffer);
+
         // produce a texture from the byte buffer
         GL.glTexImage2D(target,
                 0,
@@ -445,6 +469,8 @@ public class InternalTextureLoader {
         GL.glTexParameteri(target, SGL.GL_TEXTURE_MIN_FILTER, minFilter);
         GL.glTexParameteri(target, SGL.GL_TEXTURE_MAG_FILTER, magFilter);
 
+        rwxHoldUploadBuffer(textureBuffer);
+
         // produce a texture from the byte buffer
         GL.glTexImage2D(target,
                 0,
@@ -520,6 +546,8 @@ public class InternalTextureLoader {
 
         GL.glTexParameteri(target, SGL.GL_TEXTURE_MIN_FILTER, minFilter);
         GL.glTexParameteri(target, SGL.GL_TEXTURE_MAG_FILTER, magFilter);
+
+        rwxHoldUploadBuffer(textureBuffer);
 
         // produce a texture from the byte buffer
         GL.glTexImage2D(target,

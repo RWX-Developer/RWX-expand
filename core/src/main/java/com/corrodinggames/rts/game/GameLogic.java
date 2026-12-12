@@ -1951,11 +1951,28 @@ public class GameLogic extends GameEngine {
             this.renderListBuffer.b();
             this.selectedWaypointDrawCount = 0;
             boolean var3 = false;
+            // RWX 崩溃修复：原代码用 BaseUnit.fastGameObjectList.a() 取底层数组、
+            // 却用 GameObject.fastGameObjectList.size() 取长度，二者在 add 扩容/remove
+            // 竞态下会不同步；且 clear()/池化会把槽位填 null。真实日志出现
+            // "Cannot read field shouldDraw because var7 is null" at drawGame:1959，
+            // 渲染线程抛异常 -> Slick AWT container failed -> 整屏白。
+            // 这里与安卓 pendingOperations 同样做浅快照并跳过 null：
+            // 正常无增删时顺序/内容逐字不变，不改变锁步确定性。
             GameObject[] var4 = BaseUnit.fastGameObjectList.a();
-            int var5 = GameObject.fastGameObjectList.size();
-
-            for (int var6 = 0; var6 < var5; var6++) {
-                GameObject var7 = var4[var6];
+            // 统一用同一列表的 size：原代码混用 BaseUnit.a() 与 GameObject.size()，
+            // 竞态下 size 可能大于数组长度而越界。
+            int var5 = BaseUnit.fastGameObjectList.size();
+            GameObject[] rwxArr = var4;
+            int rwxCount = Math.min(var5, var4.length);
+            GameObject[] rwxSnapshot = new GameObject[rwxCount];
+            for (int rwxI = 0; rwxI < rwxCount; rwxI++) {
+                rwxSnapshot[rwxI] = rwxArr[rwxI];
+            }
+            for (int var6 = 0; var6 < rwxSnapshot.length; var6++) {
+                GameObject var7 = rwxSnapshot[var6];
+                if (var7 == null) {
+                    continue;
+                }
                 boolean var8 = var7.shouldDraw;
                 boolean var9 = var7.a(this);
                 var7.shouldDraw = var9;
@@ -2107,8 +2124,11 @@ public class GameLogic extends GameEngine {
                 }
 
                 io.github.rwx.probe.RwxPerf.rendSection(io.github.rwx.probe.RwxPerf.RD_SDRAW);
-            for (int var20 = 0; var20 < var5; var20++) {
-                    GameObject var27 = var4[var20];
+            for (int var20 = 0; var20 < rwxCount; var20++) {
+                    GameObject var27 = rwxSnapshot[var20];
+                    if (var27 == null) {
+                        continue;
+                    }
                     if (!var27.shouldDraw) {
                         if (!(var27 instanceof BaseUnit)) {
                             continue;
