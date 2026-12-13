@@ -1977,15 +1977,28 @@ public final class AIController extends PlayerTeam {
             // RWX：升级权重 = 可升级建筑数（正向）+ 选项造价总和（负向），不看收入 / 存款
             float[] rwxUpgrade = rwxUpgradeOpportunity();
             if (rwxUpgrade[0] > 0.0f) {
-                float rwxChance = RWX_UPGRADE_BASE_PCT
-                        + Math.min(12.0f, rwxUpgrade[0]) * RWX_UPGRADE_PER_BUILDING_PCT
-                        - Math.min(RWX_UPGRADE_MAX_PRICE_PCT,
-                                (rwxUpgrade[1] / RWX_UPGRADE_PRICE_SCALE) * 10.0f);
-                if (rwxChance < 3.0f) {
-                    rwxChance = 3.0f;
-                }
-                if (rwxChance > RWX_UPGRADE_MAX_PCT) {
-                    rwxChance = RWX_UPGRADE_MAX_PCT;
+                float rwxChance;
+                if (io.github.rwx.ai.node.UpgradeDecisionNode.isNodePathOn()) {
+                    // 节点化示范路径：概率由独立的、可单测的决策节点计算（数值与旧公式等价）。
+                    io.github.rwx.ai.node.AiBlackboard rwxBoard =
+                            new io.github.rwx.ai.node.AiBlackboard(this.teamId,
+                                    com.corrodinggames.rts.gameFramework.GameEngine.getInstance().gameTimeMillis);
+                    rwxBoard.upgradeCount = rwxUpgrade[0];
+                    rwxBoard.upgradePriceSum = rwxUpgrade[1];
+                    new io.github.rwx.ai.node.UpgradeDecisionNode().tick(rwxBoard, rwxBoard.nowMs);
+                    rwxChance = rwxBoard.upgradeChancePct;
+                } else {
+                    // 旧路径（默认）：保持原有数值行为，随时可回退。
+                    rwxChance = RWX_UPGRADE_BASE_PCT
+                            + Math.min(12.0f, rwxUpgrade[0]) * RWX_UPGRADE_PER_BUILDING_PCT
+                            - Math.min(RWX_UPGRADE_MAX_PRICE_PCT,
+                                    (rwxUpgrade[1] / RWX_UPGRADE_PRICE_SCALE) * 10.0f);
+                    if (rwxChance < 3.0f) {
+                        rwxChance = 3.0f;
+                    }
+                    if (rwxChance > RWX_UPGRADE_MAX_PCT) {
+                        rwxChance = RWX_UPGRADE_MAX_PCT;
+                    }
                 }
                 int rwxIssued = 0;
                 BaseUnit[] rwxAr1676 = rwxTeamUnits();
