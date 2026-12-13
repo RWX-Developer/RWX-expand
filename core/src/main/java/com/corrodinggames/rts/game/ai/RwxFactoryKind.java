@@ -700,9 +700,27 @@ public final class RwxFactoryKind {
         if (cfg == null) {
             return false;
         }
+        // RWX：真正的「建完即消失」占位建筑（模组里的「空气」）有两个硬特征：
+        //   1) 零造价——它不消耗任何资源；
+        //   2) deleteSelf 且没有 convertTo 产出——建完不留任何后继。
+        // 之前只查 deleteSelf，把模组里大量「deleteSelf + convertTo」的升级建筑
+        // 全判成了占位（预热 selfDelete=222 / 328），导致建造者能造的楼全被过滤，
+        // AI 一个建筑都不盖。有造价、或带 convertTo 产出的，都不是占位建筑。
+        if (rwxHasAnyCost(type)) {
+            return false;
+        }
         try {
+            boolean hasDeleteSelf = false;
             for (CustomActionDef def : cfg.rwxActionDefs()) {
-                if (def == null || def.logicActions == null) {
+                if (def == null) {
+                    continue;
+                }
+                // convertTo 到建筑 = 升级链，不是「建完消失」。
+                if (def.actionType == BuildType.convert && def.convertTo != null
+                        && def.convertTo.c() != null) {
+                    return false;
+                }
+                if (def.logicActions == null) {
                     continue;
                 }
                 FastArrayList actions = def.logicActions;
@@ -711,14 +729,14 @@ public final class RwxFactoryKind {
                     if (logic instanceof com.corrodinggames.rts.game.units.custom.logic.actions.UnitStatsAction
                             && ((com.corrodinggames.rts.game.units.custom.logic.actions.UnitStatsAction) logic)
                             .rwxDeletesSelf()) {
-                        return true;
+                        hasDeleteSelf = true;
                     }
                 }
             }
+            return hasDeleteSelf;
         } catch (RuntimeException ignored) {
             return false;
         }
-        return false;
     }
 
     /** 单位是否有任何造价（credits 或自定义资源）。取不到时按「没有」处理。 */
