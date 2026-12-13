@@ -588,6 +588,14 @@ public class BaseZone extends AIStrategyNode {
             for (Object o : actions) {
                 AbstractUnitAction action = (AbstractUnitAction) o;
                 UnitType t = action.getAttachedUnitType();
+                // RWX：模组动作可用 aiConsiderSameAsBuilding 指定「AI 应当作建筑」的类型。
+                // 引擎原版 findActionForUnitTypeWithQueueSize(z=true) 会用它替换附着类型，
+                // 只读 getAttachedUnitType() 会把中间单位当成产物，导致动作表有类型但
+                // 与 UnitTypeEnum.ae 完全对不上（types=N pass=0，AI 一个楼也选不出）。
+                UnitType consider = action.getAiConsiderSameAsBuildingUnitType();
+                if (consider != null) {
+                    t = consider;
+                }
                 if (t == null || this.rwxCanBSet.contains(t)) {
                     continue;
                 }
@@ -631,6 +639,12 @@ public class BaseZone extends AIStrategyNode {
                 for (Object o : actions) {
                     AbstractUnitAction action = (AbstractUnitAction) o;
                     UnitType t = action.getAttachedUnitType();
+                    // RWX：与 rwxRefreshBuildableSet / 引擎原版保持一致：
+                    // aiConsiderSameAsBuilding 指定的类型才是「AI 眼中的建筑产物」。
+                    UnitType consider = action.getAiConsiderSameAsBuildingUnitType();
+                    if (consider != null) {
+                        t = consider;
+                    }
                     if (t == null || !t.isBuildingUnit()) {
                         continue;
                     }
@@ -693,14 +707,24 @@ public class BaseZone extends AIStrategyNode {
         int iCountEnemyUnitsInRange = countUnitsForBuildStrategy(this.aiController.airFactoryUnitBuildStrategy);
         UnitType unitType = null;
         float f = -1.0f;
-        for (UnitType unitType2 : UnitTypeEnum.ae) {
+        // RWX：候选池直接用建造者动作表里的类型对象。
+        // 以前是遍历 UnitTypeEnum.ae 再用 rwxBuilderSet.contains() 过滤；模组重载后
+        // 动作表里的 CustomUnitConfig 与 ae 里的可能是不同实例（equals 未重写 → 身份比较），
+        // 于是出现 types=4 / cand=328 / pass=0：读到动作表却一个建筑都认不出来。
+        // 动作表本身就是权威来源，直接用它，身份天然一致。
+        java.util.ArrayList<UnitType> rwxCandidates = new java.util.ArrayList<UnitType>();
+        if (rwxBuilderSet != null && !rwxBuilderSet.isEmpty()) {
+            rwxCandidates.addAll(rwxBuilderSet);
+        } else {
+            rwxCandidates.addAll(UnitTypeEnum.ae);
+        }
+        for (UnitType unitType2 : rwxCandidates) {
             if (!unitType2.isBuildingUnit()) continue;
             rwxCandN++;
             // RWX：建成即自毁的占位建筑（模组里的「空气」）永远不进候选。
             // 它建完就 deleteSelf，场上计数恒为 0，于是每轮都被重新选中，
             // 把建造令无限扔在一个什么也不产的东西上。
             if (RwxFactoryKind.isSelfDeleting(unitType2)) continue;
-            if (rwxBuilderSet != null && !rwxBuilderSet.contains(unitType2)) continue;
             rwxPassN++;
             long tCanB = io.github.rwx.probe.RwxPerf.now();
             boolean rwxCanB = canBuild(unitType2);
@@ -959,10 +983,19 @@ public class BaseZone extends AIStrategyNode {
         // src=zone 表示它一张动作表都没贡献，退回 zone 级并集（说明挑中的建造者什么都造不了）。
         if (rwxBuildSrcLogs < 40 && rwxBuilder != null) {
             rwxBuildSrcLogs++;
+            StringBuilder rwxNames = new StringBuilder();
+            if (rwxBuilderSet != null) {
+                int rwxN = 0;
+                for (Object rwxT : rwxBuilderSet) {
+                    if (rwxN++ > 0) rwxNames.append(',');
+                    rwxNames.append(((UnitType) rwxT).getUnitTypeDescriptionShort());
+                }
+            }
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_SRC builder="
                     + rwxBuilder.r().getUnitTypeDescriptionShort()
                     + " src=" + (rwxBuilderSet == null ? "zone" : "builder")
                     + " types=" + (rwxBuilderSet == null ? -1 : rwxBuilderSet.size())
+                    + " [" + rwxNames + "]"
                     + " cand=" + rwxCandN + " pass=" + rwxPassN
                     + " pick=" + (unitType == null ? "-" : unitType.getUnitTypeDescriptionShort()));
         }
@@ -1554,6 +1587,12 @@ public class BaseZone extends AIStrategyNode {
         for (Object o : actions) {
             AbstractUnitAction action = (AbstractUnitAction) o;
             UnitType t = action.getAttachedUnitType();
+            // RWX：aiConsiderSameAsBuilding 标记的产出才是 AI 眼中的建筑，
+            // 与 rwxBuilderBuildables / rwxRefreshBuildableSet 保持同一口径。
+            UnitType consider = action.getAiConsiderSameAsBuildingUnitType();
+            if (consider != null) {
+                t = consider;
+            }
             if (t != null && t.isBuildingUnit()) {
                 return true;
             }
