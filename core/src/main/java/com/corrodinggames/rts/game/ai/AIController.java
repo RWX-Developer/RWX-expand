@@ -1387,8 +1387,40 @@ public final class AIController extends PlayerTeam {
                 + " units=[" + unitNames + "]"
                 + " resEasy=" + (int) this.resourceMultiplierEasy
                 + " atkEasy=" + (int) this.attackTimerEasy
+                + " res={" + rwxTeamCustomResources() + "}"
                 + " builderScan{" + builderScan + "}");
         this.rwxZoneScorePeak = -1.0f;
+    }
+
+    /**
+     * 本队自定义资源库存摘要，形如 {@code EGJ=0,银狮=0}。
+     *
+     * <p>用于定位「安东星 AI 一栋楼都盖不出来」：安东星全部建筑要 EGJ，
+     * 若这里显示 EGJ=0，就证明是资源起点为零导致的死锁，而不是选楼逻辑问题。
+     */
+    private String rwxTeamCustomResources() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            com.corrodinggames.rts.game.units.custom.condition.StoredResources sr = this.getCustomResources();
+            if (sr == null) {
+                return "-";
+            }
+            Object[] arr = sr.b.a();
+            for (int i = 0; i < sr.b.size; i++) {
+                com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry e =
+                        (com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) arr[i];
+                if (e == null || e.a == null) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(e.a.b).append('=').append((int) e.b);
+            }
+        } catch (Throwable ignored) {
+            return "?";
+        }
+        return sb.length() == 0 ? "-" : sb.toString();
     }
 
     @Override // com.corrodinggames.rts.game.PlayerTeam
@@ -1644,6 +1676,18 @@ public final class AIController extends PlayerTeam {
             new java.util.IdentityHashMap<BaseUnit, Long>();
     /** 选择日志条数（限流）。 */
     private int rwxStartingChoiceLogs = 0;
+
+    /**
+     * 等待模组 autoTrigger 专用转换的窗口（tick）。
+     *
+     * <p>有些开局选择器自带 {@code autoTrigger: if self.isControlledByAI() convertTo:...}
+     * 的隐藏动作（模组「选择专精安东星」→「人机安东星基地」，AI 版基地带启动资源）。
+     * AI 不能抢在它前面用可见选项把这个选择器转换掉，否则会落到玩家版基地——
+     * 实测落地后缺 银狮，盖不出重工/轻工 ATS，一兵不出。
+     * 等不到（条件不满足等）就按原逻辑照常选，避免永久卡住。
+     */
+    private static final long RWX_STARTING_AUTOTRIGGER_WAIT_TICKS = 240L;
+    private int rwxAutoTriggerWaitLogs = 0;
     /** 未满足可用条件的诊断日志条数（限流）。 */
     private int rwxStartingChoiceBlockLogs = 0;
 
@@ -1703,6 +1747,22 @@ public final class AIController extends PlayerTeam {
                     continue;
                 }
                 anyChooser = true;
+                // RWX：模组给 AI 留了 autoTrigger 的专用 convertTo（如「选择专精安东星」→
+                // 「人机安东星基地」），先让引擎自己跑完，别用可见的专精选项抢掉它。
+                // 抢掉会让 AI 落到玩家版基地，没有 AI 版自带的启动资源，导致盖不出工厂、不出兵。
+                if (unitType instanceof com.corrodinggames.rts.game.units.custom.CustomUnitConfig
+                        && ((com.corrodinggames.rts.game.units.custom.CustomUnitConfig) unitType)
+                                .rwxHasAutoTriggerConversion()
+                        && tick < RWX_STARTING_AUTOTRIGGER_WAIT_TICKS) {
+                    if (this.rwxAutoTriggerWaitLogs < 8) {
+                        this.rwxAutoTriggerWaitLogs++;
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION_WAIT team=" + this.teamId
+                                + " tick=" + tick
+                                + " unit=" + unitType.getUnitTypeDescriptionShort()
+                                + " reason=has-autoTrigger-convert");
+                    }
+                    continue;
+                }
                 // pass 0 只认模组显式标了「开局可选」的单位；pass 1 收其余选择器
                 if ((RwxFactoryKind.isPickableStartingChooser(unitType) ? 0 : 1) != pass) {
                     continue;

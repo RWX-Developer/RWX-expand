@@ -1300,6 +1300,45 @@ public final class CustomUnitConfig implements UnitType {
         return str;
     }
 
+    /**
+     * RWX：这个单位是否有「自动触发的 convertTo」动作。
+     *
+     * <p>典型例子（模组「选择专精安东星」）：
+     * <pre>
+     * [action_a]
+     * autoTrigger:if self.isControlledByAI()
+     * convertTo:人机安东星基地
+     * isVisible:false
+     * </pre>
+     * 这是模组给 AI 留的专用路径——AI 版基地自带按难度缩放的启动资源
+     *（实测 EGJ=2500、银狮=5000），而可见的四个专精转换到的是玩家版基地，没有这些。
+     *
+     * <p>AI 的开局选择逻辑会主动挑一个可见的 convertTo 动作下发。如果它抢在这条
+     * autoTrigger 之前执行，AI 就落到玩家版基地，之后因为缺银狮盖不出重工/轻工 ATS，
+     * 一兵不出。所以遇到这种单位时，AI 应当先等引擎把 autoTrigger 跑完。
+     */
+    public boolean rwxHasAutoTriggerConversion() {
+        try {
+            for (int i = 0; i < this.autoTriggerConditions.size(); i++) {
+                Object o = this.autoTriggerConditions.get(i);
+                if (!(o instanceof CustomUnitCondition)) {
+                    continue;
+                }
+                com.corrodinggames.rts.game.units.custom.logic.CustomAction a =
+                        ((CustomUnitCondition) o).action;
+                if (a == null || a.actionDef == null) {
+                    continue;
+                }
+                if (a.actionDef.actionType == com.corrodinggames.rts.game.units.custom.logic.BuildType.convert
+                        && a.actionDef.convertTo != null) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     /* JADX INFO: renamed from: F */
     public static void spawnOnNewMapAccordingToTeamColors() {
         GameEngine gameEngine = GameEngine.getInstance();

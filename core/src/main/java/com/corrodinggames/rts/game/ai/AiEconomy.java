@@ -345,6 +345,33 @@ public final class AiEconomy {
                 mult *= 1.4f;
             }
         }
+        // RWX：缺某种自定义资源时，优先造能产这种资源的建筑。
+        // 起因：安东星的 轻工ATS/重工ATS 要 银狮，而 银狮 只能由 ATS矿场(+2000)、
+        // 动力甲工厂(+200)、生产线 产出。开局 银狮=0 时 AI 只盯着工厂，每轮都因
+        // 「买不起」失败（真机实测 47 次 action-unavailable），从不先去造矿场，
+        // 于是永远没有工厂 → 永远不出兵。这条规则与阵营名无关：谁能让缺的资源
+        // 有进账，就先造谁。
+        if (type instanceof CustomUnitConfig) {
+            UnitPrice gen = ((CustomUnitConfig) type).generationTemplate;
+            if (gen != null && gen.k != null && gen.k.b.size > 0) {
+                Object[] genArr = gen.k.b.a();
+                for (int gi = 0; gi < gen.k.b.size; gi++) {
+                    StoredResourceEntry ge = (StoredResourceEntry) genArr[gi];
+                    if (ge == null || ge.a == null || ge.b <= 0.0d) {
+                        continue;
+                    }
+                    Resource account = accountFor(ge.a);
+                    if (account == null) {
+                        continue;
+                    }
+                    Double have = s.stock.get(account);
+                    if (have == null || have.doubleValue() <= 0.0d) {
+                        mult *= 2.5f;
+                        break;
+                    }
+                }
+            }
+        }
         // RWX：对局经验库只在这里施加影响 —— 把历史上"赢的那几局爱造的兵"加权。
         // adviceFor 内部按 (地图,难度) 缓存，对局中只读，不改任何游戏状态，
         // 因此不会破坏锁步确定性；-Drwx.aiLearn=0 可整体关掉。
@@ -475,6 +502,8 @@ public final class AiEconomy {
         return true;
     }
 
+    private static int canStartLogs = 0;
+
     /**
      * 是否真的可以动工。自定义资源/本地资源不足一律否决；credits 只允许高优先级
      * 建筑在 20% 以内透支，避免旧版"有 1300 就开盖 8000 的楼"。
@@ -484,9 +513,11 @@ public final class AiEconomy {
         Cost cost = evaluate(ai, type, queue, builder, tick);
         if (!cost.affordable) {
             if (cost.customDeficit > 0.0d || cost.localDeficit > 0.0d) {
+                rwxLogCanStartNo(ai, type, tick, priority, cost, "resourse");
                 return false;
             }
             if (priority < 0.8f || cost.creditDeficit > Math.max(1.0d, cost.creditCost * 0.2d)) {
+                rwxLogCanStartNo(ai, type, tick, priority, cost, "credits");
                 return false;
             }
         }
@@ -504,6 +535,34 @@ public final class AiEconomy {
         } else {
             headroom = 2.0d;
         }
-        return rwxHasBudgetFor(ai, type, queue, builder, tick, headroom);
+        boolean ok = rwxHasBudgetFor(ai, type, queue, builder, tick, headroom);
+        if (!ok) {
+            rwxLogCanStartNo(ai, type, tick, priority, cost, "budget");
+        }
+        return ok;
+    }
+
+    /**
+     * 「这一轮为什么没动工」的诊断。
+     *
+     * <p>以前拾起了候选、打了 pick，却什么都没发生——因为卡在 rwxCanStart 这里直接 return false，
+     * 没有任何日志。安东星 AI 一栋楼建不出来、一个兵不出，排查时只能猜。现在把四个否决理由
+     * 分清楚：resourse（自定义/本地资源不够）、credits、budget（留余量后预算不够）。
+     */
+    private static void rwxLogCanStartNo(AIController ai, UnitType type, long tick,
+                                         float priority, Cost cost, String reason) {
+        if (canStartLogs >= 60 || type == null) {
+            return;
+        }
+        canStartLogs++;
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_CANSTART_NO reason=" + reason
+                + " type=" + type.getUnitTypeDescriptionShort()
+                + " team=" + (ai == null ? -1 : ai.teamId)
+                + " tick=" + tick
+                + " prio=" + String.format("%.2f", Float.valueOf(priority))
+                + " affordable=" + cost.affordable
+                + " customDeficit=" + (int) cost.customDeficit
+                + " localDeficit=" + (int) cost.localDeficit
+                + " credit=" + (int) cost.creditCost + "/" + (int) cost.creditStock);
     }
 }

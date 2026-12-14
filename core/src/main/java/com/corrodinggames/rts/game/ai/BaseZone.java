@@ -654,6 +654,43 @@ public class BaseZone extends AIStrategyNode {
                     }
                     if (ou.canUseActionForUnitType(t, true)) {
                         this.rwxBuilderCanBSet.add(t);
+                    } else if (this.aiController.teamId == 6 && rwxCandSkipLogs++ < 300) {
+                        AbstractUnitAction dbgAct = ou.findActionForUnitType(t, true);
+                        String dbgPrice = "-";
+                        if (dbgAct != null) {
+                            com.corrodinggames.rts.game.units.custom.price.UnitPrice p = dbgAct.getPrice();
+                            if (p != null) {
+                                dbgPrice = "credits=" + p.b + ",c=" + (int) p.c + ",d=" + (int) p.d
+                                        + ",e=" + (int) p.e + ",f=" + (int) p.f
+                                        + ",k=" + (p.k == null ? "null" : (p.k.b.size + ""))
+                                        + ",stored=" + (p.k == null ? "-" : String.valueOf(com.corrodinggames.rts.game.units.custom.condition.StoredResources.b(p.k, ou)))
+                                        ;
+                            }
+                        }
+                        String dbgLock = "-";
+                        if (dbgAct instanceof com.corrodinggames.rts.game.units.custom.logic.CustomAction && ou instanceof com.corrodinggames.rts.game.units.custom.CustomUnit) {
+                            com.corrodinggames.rts.game.units.custom.logic.CustomAction ca =
+                                    (com.corrodinggames.rts.game.units.custom.logic.CustomAction) dbgAct;
+                            com.corrodinggames.rts.game.units.custom.CustomUnit cu =
+                                    (com.corrodinggames.rts.game.units.custom.CustomUnit) ou;
+                            dbgLock = "afName=" + ca.actionDef.name
+                                    + ",afStr=" + ca.actionDef.stringId
+                                    + ",locked=" + (ca.actionDef.isLocked == null ? "-" : String.valueOf(ca.actionDef.isLocked.read(cu)))
+                                    + ",lockAlt=" + (ca.actionDef.isLockedAlt == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt.read(cu)))
+                                    + ",lockAlt2=" + (ca.actionDef.isLockedAlt2 == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt2.read(cu)));
+                        }
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_CAND_SKIP team=6 tick=" + tick
+                                + " type=" + t.getUnitTypeDescriptionShort()
+                                + " act=" + (dbgAct == null ? "null" : dbgAct.getActionIdString())
+                                + " b=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.b(ou)))
+                                + " afford=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.canAfford(ou, false)))
+                                + " notAvail=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.isNotAvailable(ou)))
+                                + " " + dbgLock
+                                + " blockEffect=" + (dbgAct == null ? "-" : String.valueOf(com.corrodinggames.rts.game.units.g.SpecialActionBlockEffect.a(ou, dbgAct.getActionId())))
+                                + " priceOk=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.getPrice().b(ou)))
+                                + " " + dbgPrice
+                                + " builderEnergy=" + (int) ou.currentEnergy
+                                + " teamCredits=" + (int) ou.team.credits);
                     }
                 }
             }
@@ -708,6 +745,15 @@ public class BaseZone extends AIStrategyNode {
         int iCountEnemyUnitsInRange = countUnitsForBuildStrategy(this.aiController.airFactoryUnitBuildStrategy);
         UnitType unitType = null;
         float f = -1.0f;
+        // RWX：「最高分」和「最高分且现在买得起」分开记。
+        // 起因：安东星基地E 的 [action_build车厂]（重工ATS）要 EGJ=2025 + 银狮=15550，
+        // 而 [action_build矿厂] 只要 EGJ=2000。车厂有工厂转换加成，分数永远最高，
+        // 于是 AI 每轮都选它、每轮都因 canAfford=false 拿到 action-unavailable，
+        // 一栋楼都盖不出来（真机实测 47 次 action-unavailable、buildings 恒为 2）。
+        // 现在选不出「买得起的」就退回最高分，行为与原来一致；
+        // 只要有买得起的候选，就优先它——先盖得起便宜的，才有钱盖贵的。
+        UnitType rwxAffordableType = null;
+        float rwxAffordableScore = -1.0f;
         // RWX：候选池直接用建造者动作表里的类型对象。
         // 以前是遍历 UnitTypeEnum.ae 再用 rwxBuilderSet.contains() 过滤；模组重载后
         // 动作表里的 CustomUnitConfig 与 ae 里的可能是不同实例（equals 未重写 → 身份比较），
@@ -977,13 +1023,26 @@ public class BaseZone extends AIStrategyNode {
                     f = f2;
                     unitType = unitType2;
                 }
+                // RWX：同步记一份「买得起」的最高分。口径与 tryBuildUnit 完全一致
+                //（同一个动作对象、同一个 canAfford 调用），避免出现
+                //「评分说能买、实际下发时又说买不起」的错配。
+                if (f2 > rwxAffordableScore && rwxIsAffordableNow(rwxBuilder, unitType2)) {
+                    rwxAffordableScore = f2;
+                    rwxAffordableType = unitType2;
+                }
             }
+        }
+        // RWX：最高分买不起就退而求其次。只有「选中的那栋确实买不起」才替换，
+        // 选中的本身买得起时保持原样（不去选一个更便宜但分数更低的）。
+        if (unitType != null && !rwxIsAffordableNow(rwxBuilder, unitType) && rwxAffordableType != null) {
+            unitType = rwxAffordableType;
+            f = rwxAffordableScore;
         }
         this.lastFoundBuildingPriority = f;
         // RWX：诊断——本轮候选到底来自谁的动作表。
         // src=builder 表示只考虑了这个建造者自己能造的楼（正常）；
         // src=zone 表示它一张动作表都没贡献，退回 zone 级并集（说明挑中的建造者什么都造不了）。
-        if (rwxBuildSrcLogs < 40 && rwxBuilder != null) {
+        if (rwxBuildSrcLogs < 200 && rwxBuilder != null) {
             rwxBuildSrcLogs++;
             StringBuilder rwxNames = new StringBuilder();
             if (rwxBuilderSet != null) {
@@ -1000,7 +1059,9 @@ public class BaseZone extends AIStrategyNode {
                     + " types=" + (rwxBuilderSet == null ? -1 : rwxBuilderSet.size())
                     + " [" + rwxNames + "]"
                     + " cand=" + rwxCandN + " pass=" + rwxPassN
-                    + " pick=" + (unitType == null ? "-" : unitType.getUnitTypeDescriptionShort()));
+                    + " pick=" + (unitType == null ? "-" : unitType.getUnitTypeDescriptionShort())
+                    + " aff=" + rwxIsAffordableNow(rwxBuilder, unitType)
+                    + " affAlt=" + (rwxAffordableType == null ? "-" : rwxAffordableType.getUnitTypeDescriptionShort()));
         }
         if (RWX_AI_STATS) {
             String strKey;
@@ -1684,6 +1745,13 @@ public class BaseZone extends AIStrategyNode {
     private UnitType rwxBuildFailType = null;
     private long rwxBuildFailMs = 0L;
     private static final long RWX_BUILD_FAIL_COOLDOWN_MS = 20000L;
+    /** 「买不起」明细日志的条数上限（每 zone 20 条）。 */
+    private int rwxBuildAffordLogs = 0;
+    private int rwxSerialWaitLogs = 0;
+    private int rwxBuildIssueLogs = 0;
+    private int rwxCandSkipLogs = 0;
+    private String rwxSerialPendingName = "-";
+    private float rwxSerialPendingProg = -1.0f;
 
     /** 记录一次建造失败，让这一型在接下来 20 秒内被压低权重。 */
     private void rwxNoteBuildFail(UnitType t) {
@@ -1720,6 +1788,40 @@ public class BaseZone extends AIStrategyNode {
             }
         }
         return false;
+    }
+
+    /**
+     * 这个建造者现在能不能真的建起这一型（动作可用 + 付得起）。
+     *
+     * <p>口径刻意与 {@code tryBuildUnit()} 里的判定逐条对齐——同一个
+     * {@code findActionForUnitType}、同一个 {@code b()}、同一个 {@code canAfford}。
+     * 如果这里用另一套（比如只看 AiEconomy 的预算模型），就会出现
+     * 「评分认为买得起、下发时又说买不起」的错配，那比不判断更糟。
+     *
+     * <p>{@code builder == null} 时返回 true 表示「不干预」：候选来自 zone 级并集时
+     * 没有确定的建造者，此时无从判断，交给后续流程处理。
+     */
+    private static boolean rwxIsAffordableNow(BaseUnit builderUnit, UnitType type) {
+        if (builderUnit == null || type == null) {
+            return true;
+        }
+        if (!(builderUnit instanceof OrderableUnit)) {
+            return true;
+        }
+        OrderableUnit builder = (OrderableUnit) builderUnit;
+        try {
+            AbstractUnitAction action = builder.findActionForUnitType(type, true);
+            if (action == null) {
+                return false;
+            }
+            if (!action.b(builderUnit)) {
+                return false;
+            }
+            return action.canAfford(builderUnit, false);
+        } catch (Throwable ignored) {
+            // 判断本身出问题时不要影响选择，保守地当作「可负担」。
+            return true;
+        }
     }
 
     private static int rwxDiagCounter = 0;
@@ -1954,6 +2056,8 @@ public class BaseZone extends AIStrategyNode {
             if (u != null && u.team == this.aiController && u.isAlive() && !u.isDead
                     && u.buildProgress < 1.0f && RwxFactoryKind.rwxIsBuilding(u)) {
                 pending = true;
+                this.rwxSerialPendingName = u.r() == null ? "?" : u.r().getUnitTypeDescriptionShort();
+                this.rwxSerialPendingProg = u.buildProgress;
                 break;
             }
         }
@@ -1962,9 +2066,17 @@ public class BaseZone extends AIStrategyNode {
             // 建筑已经出现在场上，蓝图窗口不再需要，避免建完后白等一段 grace。
             this.rwxLastBuildOrderMs = -1L;
         } else if (this.rwxLastBuildOrderMs > 0L
-                && now - this.rwxLastBuildOrderMs < RWX_BUILD_ORDER_GRACE_MS) {
+                && now - this.rwxLastBuildOrderMs < RWX_BUILD_ORDER_GRACE_MS
+                && this.rwxLastBuilder != null
+                && !AIUnitActionUtils.isIdleOrReclaiming(this.rwxLastBuilder)) {
             // 命令已下发但建筑还没生成：建造者可能还在路上。此时也算"在途"，
             // 否则下一轮 AI 会再下一道建造令，把移动建造者的目标重置掉。
+            // RWX：必须同时要求「建造者还没空闲」。
+            // 本方法只在 zone 更新那一刻（约 200 tick 一次）被调用，很容易错过
+            // 「建筑正在施工（buildProgress<1）」的那段窗口；如果只凭时间戳，
+            // 建筑早就盖完了 grace 还没过期，下一栋楼被白白再挡 20 秒
+            //（实测 team6 建完集风器后从 tick 1218 卡到 2317 才动下一栋）。
+            // 建造者已经空闲 = 上一道令做完了，grace 就该立刻结束。
             pending = true;
         }
         if (!pending) {
@@ -2000,6 +2112,18 @@ public class BaseZone extends AIStrategyNode {
         // 用这个标记把 ① 和 ②③ 分开，调用方只在 ① 时计数。
         // RWX：一栋盖完再开下一栋，避免同时铺一堆蓝图互相抢路
         if (rwxWaitForCurrentBuild()) {
+            if (rwxSerialWaitLogs < 20) {
+                rwxSerialWaitLogs++;
+                io.github.rwx.probe.RwxFullProbe.out("RWX_AI_SERIAL_WAIT team="
+                        + this.aiController.teamId
+                        + " zone=" + this.strategyId
+                        + " tick=" + (GameEngine.getInstance() == null ? -1 : GameEngine.getInstance().currentTick)
+                        + " type=" + unitType.getUnitTypeDescriptionShort()
+                        + " since=" + this.rwxSerialWaitSince
+                        + " timedOut=" + this.rwxSerialTimedOut
+                        + " blocker=" + this.rwxSerialPendingName
+                        + "@" + String.format("%.3f", Float.valueOf(this.rwxSerialPendingProg)));
+            }
             return false;
         }
         this.lastBuiltUnitType = unitType;
@@ -2069,7 +2193,30 @@ public class BaseZone extends AIStrategyNode {
             }
             queueSize = abstractUnitActionFindActionForUnitType.getQueueSize();
             if (!abstractUnitActionFindActionForUnitType.b(orderableUnitA) || !abstractUnitActionFindActionForUnitType.canAfford((BaseUnit) orderableUnitA, false)) {
-                rwxLogBuildStage(unitType, "action-unavailable", pointFE, orderableUnitA);
+                // RWX：把两个失败理由分开打。
+                // 二者以前合并在 "action-unavailable"，排查时分不清「动作被条件锁住」
+                //（如模组里的 isLockedAlt: 需要发电厂 / isVisible 条件）还是「真的付不起」。
+                // 实测安东星的 重工ATS 就是这里卡死：条件不满足或买不起，日志却看不出来。
+                boolean rwxActionOk = abstractUnitActionFindActionForUnitType.b(orderableUnitA);
+                boolean rwxAffordOk = abstractUnitActionFindActionForUnitType.canAfford((BaseUnit) orderableUnitA, false);
+                rwxLogBuildStage(unitType,
+                        rwxActionOk ? "cannot-afford" : "action-locked",
+                        pointFE, orderableUnitA);
+                if (!rwxAffordOk && rwxActionOk) {
+                    // 买不起时单独记一条，附上价格缺口，方便判断是缺哪类资源
+                    if (rwxBuildAffordLogs++ < 20) {
+                        UnitPrice rwxPrice = abstractUnitActionFindActionForUnitType.getPrice();
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_CANNOT_AFFORD type="
+                                + unitType.getUnitTypeDescriptionShort()
+                                + " team=" + this.aiController.teamId
+                                + " tick=" + (gameEngine == null ? -1 : gameEngine.currentTick)
+                                + " priceEGJ=" + (int) rwxPrice.c
+                                + " priceHp=" + (int) rwxPrice.d
+                                + " priceShield=" + (int) rwxPrice.e
+                                + " priceAmmo=" + (int) rwxPrice.f
+                                + " builderEnergy=" + (int) ((BaseUnit) orderableUnitA).currentEnergy);
+                    }
+                }
                 // RWX：这里是「买不起 / 动作暂时不可用」，不是「这栋楼放不下」。
                 // 保持原实现 return true（本轮已处理、但没下发命令）。别改成 false——
                 // 实测会把它记进失败冷却，候选只有 2~4 种时全部被压制，
@@ -2081,11 +2228,27 @@ public class BaseZone extends AIStrategyNode {
                 }
                 return true;
             }
+            if (rwxBuildIssueLogs++ < 200) {
+                io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_ISSUE team=" + this.aiController.teamId
+                        + " tick=" + (gameEngine == null ? -1 : gameEngine.currentTick)
+                        + " type=" + unitType.getUnitTypeDescriptionShort()
+                        + " action=" + abstractUnitActionFindActionForUnitType.getActionIdString()
+                        + " usesTarget=" + abstractUnitActionFindActionForUnitType.usesActionTarget());
+            }
             if (abstractUnitActionFindActionForUnitType.usesActionTarget()) {
                 Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this.aiController);
                 commandNewCommandForTeam.addUnitToCommand(orderableUnitA);
                 commandNewCommandForTeam.setActionTarget(abstractUnitActionFindActionForUnitType.getActionId(), pointFE, (BaseUnit) null);
-                this.rwxLastBuildOrderMs = gameEngine.gameTimeMillis;
+                // RWX：usesActionTarget() 只有模组自定义动作（CustomAction）会返回 true。
+                // 这类动作里有一类是「两步式建造」的第一步（如安东星的
+                // [template_actionQueueBuilding2]：addResources: setFlag=N, readyBuilding=1），
+                // 它只置 flag、扣资源，**不会产生建筑**；真正放置建筑的是随后可见的
+                // [template_placeBuilding]（PlaceBuildingAction，日志里的 b_<建筑名>），
+                // 由下一轮用 setBuildTarget 下发。
+                // 之前这里写了 rwxLastBuildOrderMs，等于把「第一步」当成「在途建造」，
+                // 串行等待靠 20 秒 grace 把后面几十轮全挡掉（实测 team6 在 tick 717 触发第一步后，
+                // 直到 2017 才轮下一次，且中间没有任何建筑出现）。不记录在途时间戳，
+                // 下一轮 zone 更新就能立刻挑到已经可见的放置动作把建筑落下去。
                 this.rwxLastBuilder = orderableUnitA;
                 return true;
             }
