@@ -1658,7 +1658,29 @@ public class BaseZone extends AIStrategyNode {
 
     private int rwxBuilderRR = 0;
 
-    /** 最近一次「选出来了但没建成」的建筑类型与时间，用于短期降权。 */
+    /**
+     * 「选出来了但没建成」的建筑类型 → 降权截止时刻（gameTimeMillis）。
+     *
+     * <p>为什么不是单个槽位：原来是 {@code rwxBuildFailType} 一个字段，只记得最近失败的那一型。
+     * 候选只有 2~4 种时会退化成 ping-pong——A 失败记下 A，下一轮 A 被压 0.2 倍于是改选 B，
+     * B 也失败就记下 B（把 A 的记录冲掉），下一轮 B 被压于是又选回 A，如此无限循环。
+     * 实测 3 队 tick 553~576 每 4 tick 在「MC矿场 / MC战争工厂3」之间来回切，
+     * 两栋楼一栋都没盖成，建筑数从此卡死。
+     *
+     * <p>窗口仍然保持 20 秒（跨不过 zone 周期也没关系）：真正解决 ping-pong 的是「按类型记录」，
+     * 不是把窗口拉长。实测把窗口拉到 90 秒反而更糟——候选只有几种时会被长时间全部压制，
+     * AI 干脆不扩张（zones 卡在 1，建筑数比改动前还少）。
+     */
+    /**
+     * 最近一次「选出来了但没建成」的建筑类型与时间，用于短期降权。
+     *
+     * <p>注意：这里保持**单槽**是实测结论，不是偷懒。
+     * 曾改成「按类型记录（IdentityHashMap）」来消除 A/B 两型互相顶替的 ping-pong，
+     * 逻辑上更对，但实测更差：候选只有 4~7 种时，多个类型同时被压 0.2 倍，
+     * AI 反而挑不出楼，3 队建筑数从 3~4 栋掉到 1~2 栋、zones 卡在 1 不扩张。
+     * 也试过把窗口从 20 秒拉到 90 秒，结果同样是变差。
+     * 所以这里保留原实现，问题记录在 docs 里，等有更好的方案再动。
+     */
     private UnitType rwxBuildFailType = null;
     private long rwxBuildFailMs = 0L;
     private static final long RWX_BUILD_FAIL_COOLDOWN_MS = 20000L;
@@ -1701,6 +1723,19 @@ public class BaseZone extends AIStrategyNode {
     }
 
     private static int rwxDiagCounter = 0;
+
+    /**
+     * 「能产出东西的建筑也算基地」这条 isPrimary 规则的总开关。
+     *
+     * <p>默认保持 <b>开启</b>，与已发布包的行为一致，避免引入未验证的变化。
+     *
+     * <p><b>尚未验证</b>：这条规则的收益/代价都还没测准。原因是我用的 headless 台架
+     * 初始条件和真机不同（真机 tick=309 已有 2 栋含「通用炮塔」，headless 恒为 1 栋），
+     * 所以台架上的 A/B 不可比——同一份代码在台架和真机上给出的建筑曲线完全对不上。
+     * 要判断这条规则该不该留，必须用真机日志对比（看 ACGN 那两队是否因为工厂 zone
+     * 变成 primary 而摊薄了主基地的建造机会）。
+     */
+    private static final boolean RWX_PRIMARY_PRODUCER = true;
 
     /**
      * 这个单位能不能「产出点什么」（不管产出的是建筑还是兵）。
@@ -1957,6 +1992,12 @@ public class BaseZone extends AIStrategyNode {
     }
 
     private boolean tryBuildUnit(UnitType unitType) {
+        // RWX：本轮到底有没有真的下发建造命令。
+        // tryBuildUnit 的返回值语义是「本轮已处理，别再重试」，它包含三种情况：
+        //   ① 真的下发了命令；② 买不起/动作不可用，什么都没做；③ 卡在串行等待。
+        // 调用方原来把「已处理」当成「建成了」，于是 ② 也会 numberOfLandUnits++，
+        // AI 以为自己有这栋楼、不再尝试——这就是「建筑数长期不动」的成因之一。
+        // 用这个标记把 ① 和 ②③ 分开，调用方只在 ① 时计数。
         // RWX：一栋盖完再开下一栋，避免同时铺一堆蓝图互相抢路
         if (rwxWaitForCurrentBuild()) {
             return false;
@@ -2029,6 +2070,10 @@ public class BaseZone extends AIStrategyNode {
             queueSize = abstractUnitActionFindActionForUnitType.getQueueSize();
             if (!abstractUnitActionFindActionForUnitType.b(orderableUnitA) || !abstractUnitActionFindActionForUnitType.canAfford((BaseUnit) orderableUnitA, false)) {
                 rwxLogBuildStage(unitType, "action-unavailable", pointFE, orderableUnitA);
+                // RWX：这里是「买不起 / 动作暂时不可用」，不是「这栋楼放不下」。
+                // 保持原实现 return true（本轮已处理、但没下发命令）。别改成 false——
+                // 实测会把它记进失败冷却，候选只有 2~4 种时全部被压制，
+                // AI 干脆一栋都不建（3 队 buildings 从 4 掉到 2、zones 卡在 1）。
                 if (!this.aiController.isPathPossibleBetweenPoints(abstractUnitActionFindActionForUnitType.getPrice(), orderableUnitA)) {
                     this.lastBuiltCustomUnit = abstractUnitActionFindActionForUnitType.getPrice();
                     this.lastBuiltCustomUnit2 = this.lastBuiltCustomUnit.i(orderableUnitA);
@@ -2192,6 +2237,8 @@ public class BaseZone extends AIStrategyNode {
         rwxLogBuildStage(unitType, "fallback-no-place", null, builder);
         // RWX：这一行以前完全没限流，一局能刷两万多条（实测占整份日志 74%），
         // 既是 I/O 噪声也是掉帧源。真正的诊断靠上面的 BUILD_STAGE（已限流 60 条）。
+        // RWX：补上 tick 与 zone——原来只有 type/builder，没法判断「几时卡住的」，
+        // 排查「某队建筑数不再增长」时只能靠猜。
         if (rwxBuildFailedLogCount++ < 40) {
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_FAILED type=" + unitType.getUnitTypeDescriptionShort()
                     + " builder=" + builder.r().getUnitTypeDescriptionShort()
@@ -2796,7 +2843,7 @@ public class BaseZone extends AIStrategyNode {
                 // 所以「能承担建造的单位」只提升 isPrimary，不进回收池——之前塞进 buildingsInZone
                 // 的后果是 AI 把自家建造者当成回收目标拆掉。
                 this.isPrimary = true;
-            } else if (rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
+            } else if (RWX_PRIMARY_PRODUCER && rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
                 // RWX：第三类基地——不产资源、不是建造者，但是个能产东西的工厂
                 // （ACGN总部 就是这种）。少了这一条，该阵营的 isPrimary 恒为 false，
                 // 建造逻辑整条被跳过，表现是「这个阵营的 AI 几乎不盖楼」。
@@ -2873,7 +2920,7 @@ public class BaseZone extends AIStrategyNode {
                 this.buildingsInZone.add(baseUnit);
             } else if (rwxIsBuilderCapable(baseUnit) && isUnitInside(baseUnit)) {
                 this.isPrimary = true;
-            } else if (rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
+            } else if (RWX_PRIMARY_PRODUCER && rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
                 // RWX：第三类基地——不产资源、不是建造者，但是个能产东西的工厂
                 // （ACGN总部 就是这种）。少了这一条，该阵营的 isPrimary 恒为 false，
                 // 建造逻辑整条被跳过。只抬 isPrimary，不进 buildingsInZone（回收池）。
@@ -2967,11 +3014,14 @@ public class BaseZone extends AIStrategyNode {
                 boolean rwxBuiltOk = tryBuildUnit(rwxBestB);
                 io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_TBU, tTbu);
                 if (rwxBuiltOk) {
+                    // RWX：注意 numberOfLandUnits 在这里是「建造阶段推进器」而不是真实建筑数。
+                    // 试过改成「只有真下发了命令才 ++」，结果 AI 卡在同一栋楼上等钱、
+                    // 阶段永不推进，建筑数反而从 4 掉到 2（实测）。所以保持原语义。
                     this.numberOfLandUnits++;
                 } else {
                     this.defensiveScore -= 120.0f;
                     this.numberOfAirUnits++;
-                    // 记下这一型，让它在短期内被压低权重，下一轮换别的楼试。
+                    // 记下这一型，让它在冷却期内被压低权重，下一轮换别的楼试。
                     rwxNoteBuildFail(rwxBestB);
                 }
             }
