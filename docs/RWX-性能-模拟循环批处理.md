@@ -153,3 +153,23 @@ java -Drwx.flowField=0 -Dbench.target=2000 ... （同上，去掉三个开关）
   `RD_UNITS`（slick 每精灵一次 draw call）。
 - **寻路**：上一轮已证明不是瓶颈，流场共享池代码保留但默认关闭。
 - **成本图增量**：`PathCostMap` 每 30 tick 全图 `new byte[]`，这轮没动（pathing 段只占 9%）。
+
+## 7. 补充：寻路热路径的大对象复用（2026-12-15）
+
+在排查「安东星两步式建造」时顺带发现的纯性能项，行为逐字节不变：
+
+| 位置 | 原来 | 现在 |
+|---|---|---|
+| `RwxAStar.find` | 每次寻路 `new float[w*h]` ×2 + `int[w*h]` ×2 + `boolean[w*h]`，350×350 图 ≈ **2.1 MB/次** | `ThreadLocal` 复用缓冲 + dirty 列表，下次调用前只重置本次写过的格子 |
+| `PathCostMap.b(OrderableUnit)` 增量刷新 | 每次 `new byte[w*h]` 再整表 `copyByteArray`，≈ **122 KB/次** | 就地重算单位周围那一小片（结果一致） |
+| `PathCostMap` 全量重建 `j` 表 | 每次 `new byte[w*h]` | 复用已有数组 + `Arrays.fill` |
+
+### 还没做的候选（按收益/风险排序）
+
+1. `RwxPathSolver2.solve` 同样每次 `new int[w*h]` ×4 —— 但该求解器默认关闭
+   （`-Drwx.pathing=2` 才启用），且本身在大图上比旧求解器慢，暂不动。
+2. `GameLogic.update` 的 `pendingSnapshot = new ListOperationEntry[pendingCount]`：
+   每 tick 都分配，常见 `pendingCount==0` 时也会 new 一个零长数组；可加 `if (pendingCount > 0)` 短路。
+3. `PathSolver.e()` 每次返回 `new LinkedList` 路径对象（结果对象，难以避免）。
+4. `CustomUnit` 的触发条件求值已经按 `RWX_TRIG_STRIDE` 分帧；若 2000 单位交火仍卡，
+   下一步应量 GUI 渲染（`RD_UNITS` 每个精灵一次 draw call），headless 测不到。
