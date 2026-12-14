@@ -80,7 +80,14 @@ public final class PathCostMap {
         long a = 0L;
         a = PerformanceProfiler.a();
         final TileMap q = this.q.tileMap;
-        this.j = new byte[this.width * this.height];
+        // RWX：全量重算也复用已有数组（原来的 new byte[width*height] 每次重建都丢一张
+        // ~122 KB 的表给 GC）。下面第一层循环会覆盖 [0,width)×[0,height) 每个格子，
+        // 这里再 fill 一次只是防御性兜底，代价远低于一次大对象分配。
+        if (this.j == null || this.j.length != this.width * this.height) {
+            this.j = new byte[this.width * this.height];
+        } else {
+            java.util.Arrays.fill(this.j, (byte) 0);
+        }
         short n = 0;
         short n2 = 0;
         short n3 = this.q.widthTiles;
@@ -158,17 +165,19 @@ public final class PathCostMap {
             a = PerformanceProfiler.a();
         }
         final TileMap q = this.q.tileMap;
-        final byte[] j = this.j;
         if (this.j == null) {
             var_1_21 = null;
+            this.j = new byte[this.width * this.height];
         }
-        this.j = new byte[this.width * this.height];
+        // RWX：原实现每次增量刷新都 `new byte[width*height]` 再整张 copy 一遍旧表。
+        // 这张表 350×350 ≈ 122 KB，而调用者只改单位周围一小块（见下面 n..n3 的范围），
+        // 其余格子与旧值完全相同 —— 直接在原数组上就地重算那一片，结果逐字节一致，
+        // 但省掉了每次的整张分配与拷贝（单位一移动就会调到这里）。
         short n = 0;
         short n2 = 0;
         short n3 = this.q.widthTiles;
         short n4 = this.q.heightTiles;
         if (var_1_21 != null) {
-            Utility.copyByteArray(j, this.j);
             q.setCursorTileIndexFromWorldPoint(var_1_21.posX, var_1_21.posY);
             final Rect cc = var_1_21.cc();
             final short short3 = (short) q.cursorTileX;

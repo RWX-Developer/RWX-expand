@@ -77,19 +77,56 @@ public final class RwxAStar {
         if (solver.a(sx, sy) == -1 || solver.a(ex, ey) == -1) { return null; }
 
         int total = w * h;
-        float[] gScore = new float[total];
-        int[] cameFrom = new int[total];
-        boolean[] closed = new boolean[total];
-        float[] hScore = new float[total];
-        java.util.Arrays.fill(gScore, Float.MAX_VALUE);
-        java.util.Arrays.fill(cameFrom, -1);
+        // RWX：数组改为每次复用（原来每次寻路都 new float[total]/int[total]/boolean[total]...，
+        // 350×350 的地图一次调用 ≈ 2.1 MB 垃圾；单位移动一多 GC 就抖）。
+        // 用 dirty 列表记录本次被写过的格子，下次调用只重置这些格子，
+        // 不清整张表 —— 与「每次新建零值数组」逐字节等价。
+        RwxScratch sc = SCRATCH.get();
+        if (sc == null) {
+            sc = new RwxScratch();
+            SCRATCH.set(sc);
+        }
+        if (sc.gScore == null || sc.gScore.length < total) {
+            sc.gScore = new float[total];
+            sc.cameFrom = new int[total];
+            sc.closed = new boolean[total];
+            sc.hScore = new float[total];
+            sc.heap = new int[total];
+            sc.touched = new int[total];
+            java.util.Arrays.fill(sc.gScore, Float.MAX_VALUE);
+            java.util.Arrays.fill(sc.cameFrom, -1);
+            sc.touchedN = 0;
+        } else {
+            int[] rwxTouched = sc.touched;
+            float[] rwxG = sc.gScore;
+            int[] rwxC = sc.cameFrom;
+            boolean[] rwxCl = sc.closed;
+            float[] rwxH = sc.hScore;
+            for (int ti = 0; ti < sc.touchedN; ti++) {
+                int idx = rwxTouched[ti];
+                if (idx < total) {
+                    rwxG[idx] = Float.MAX_VALUE;
+                    rwxC[idx] = -1;
+                    rwxCl[idx] = false;
+                    rwxH[idx] = 0.0f;
+                }
+            }
+            sc.touchedN = 0;
+        }
+        float[] gScore = sc.gScore;
+        int[] cameFrom = sc.cameFrom;
+        boolean[] closed = sc.closed;
+        float[] hScore = sc.hScore;
+        int[] heap = sc.heap;
+        int[] touched = sc.touched;
+        int touchedN = 0;
 
-        int[] heap = new int[total];
         int heapSize = 0;
         int start = sy * w + sx;
         int goal = ey * w + ex;
         gScore[start] = 0.0f;
         hScore[start] = heuristic(sx, sy, ex, ey);
+        touched[touchedN++] = start;
         heap[heapSize++] = start;
 
         int expanded = 0;
@@ -103,13 +140,14 @@ public final class RwxAStar {
             closed[cur] = true;
             if (cur == goal) {
                 LinkedList rwxPath = buildPath(cameFrom, cur, w, sx, sy);
+                sc.touchedN = touchedN;
                 if (!rwxLoggedOk) {
                     rwxLoggedOk = true;
                     io.github.rwx.probe.RwxPerf.out("RWX_ASTAR ok map=" + w + "x" + h + " nodes=" + rwxPath.size() + " expand=" + expanded + " costScale=" + COST_SCALE);
                 }
                 return rwxPath;
             }
-            if (++expanded > MAX_EXPAND) { return null; }
+            if (++expanded > MAX_EXPAND) { sc.touchedN = touchedN; return null; }
 
             int cx = cur % w;
             int cy = cur / w;
@@ -130,7 +168,12 @@ public final class RwxAStar {
                 if (tileCost < 0) { continue; }
                 float step = (1.0f + tileCost * COST_SCALE) * (diagonal ? 1.4142135f : 1.0f);
                 float tentative = gScore[cur] + step;
-                if (tentative >= gScore[ni]) { continue; }
+                float rwxOld = gScore[ni];
+                if (tentative >= rwxOld) { continue; }
+                if (rwxOld == Float.MAX_VALUE && touchedN < touched.length) {
+                    // 第一次发现该格：记进 dirty 列表，供下次调用前重置
+                    touched[touchedN++] = ni;
+                }
                 gScore[ni] = tentative;
                 cameFrom[ni] = cur;
                 hScore[ni] = heuristic(nx, ny, ex, ey);
@@ -145,8 +188,22 @@ public final class RwxAStar {
             rwxLoggedFail = true;
             io.github.rwx.probe.RwxPerf.out("RWX_ASTAR fail-to-find map=" + w + "x" + h + " expand=" + expanded + " start=" + sx + "," + sy + " end=" + ex + "," + ey);
         }
+        sc.touchedN = touchedN;
         return null;
     }
+
+    /** RWX：A* 复用缓冲（见 find 开头注释）。每个线程一份。 */
+    private static final class RwxScratch {
+        float[] gScore;
+        int[] cameFrom;
+        boolean[] closed;
+        float[] hScore;
+        int[] heap;
+        int[] touched;
+        int touchedN;
+    }
+
+    private static final ThreadLocal<RwxScratch> SCRATCH = new ThreadLocal<RwxScratch>();
 
     private static boolean less(int a, int b, float[] g, float[] h) {
         float fa = g[a] + h[a], fb = g[b] + h[b];
