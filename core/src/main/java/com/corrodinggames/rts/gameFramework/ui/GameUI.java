@@ -4155,6 +4155,8 @@ public final class GameUI extends Serializable {
         clearCurrentAction();
         GameEngine gameEngine = GameEngine.getInstance();
         gameEngine.hasWonGame = true;
+        // RWX：对局经验库 —— 只在结束时记账，读写都做了 try-catch，失败不影响结算画面
+        io.github.rwx.ai.learn.AiExperienceRecorder.onGameEnd(gameEngine, "win");
         gameEngine.gameStatistics.c();
         if (gameEngine.gameTimeMillis < 1500 && gameEngine.gameUI.editorOrBuilder != null) {
             gameEngine.isContinuingAfterGameEnd = true;
@@ -4168,6 +4170,7 @@ public final class GameUI extends Serializable {
         clearCurrentAction();
         GameEngine gameEngine = GameEngine.getInstance();
         gameEngine.hasLostGame = true;
+        io.github.rwx.ai.learn.AiExperienceRecorder.onGameEnd(gameEngine, "lose");
         gameEngine.gameStatistics.c();
         this.endGameScreen.update(0.0f);
         this.endGameScreen.loadStats();

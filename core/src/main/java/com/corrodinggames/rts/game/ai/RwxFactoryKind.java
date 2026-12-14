@@ -115,6 +115,7 @@ public final class RwxFactoryKind {
             return 0;
         }
         precaching = true;
+        long rwxStart = System.nanoTime();
         try {
             int[] area = subtypeAreaTiles();
             int[] roles = new int[BaseGridPlanner.ROLE_COUNT];
@@ -122,7 +123,6 @@ public final class RwxFactoryKind {
             int convTotal = 0;
             int dbuildTotal = 0;
             int chooserTotal = 0;
-            int selfDeleteTotal = 0;
             StringBuilder chooserNames = new StringBuilder();
             rwxActionViewMisses = 0;
             // 必须从原型注册表取类型。getGlobalUnitList() 是"场上活单位"，
@@ -151,9 +151,6 @@ public final class RwxFactoryKind {
                             chooserNames.append(type.getUnitTypeDescriptionShort());
                         }
                     }
-                    if (isSelfDeleting(type)) {
-                        selfDeleteTotal++;
-                    }
                     cached++;
                 } catch (RuntimeException ignored) {
                     // 单个原型配置不完整不能拖垮整次预热
@@ -162,12 +159,12 @@ public final class RwxFactoryKind {
             // roles 顺序：econ/prod/def/tech/air/naval。用它直接确认递归分类有没有把
             // 生产线链底下的陆军/海军工厂算进对应类别，而不是全堆到 tech。
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTORY_CACHE precached=" + cached
+                    + " cost=" + ((System.nanoTime() - rwxStart) / 1000000L) + "ms"
                     + " area=" + java.util.Arrays.toString(area)
                     + " roles=" + java.util.Arrays.toString(roles)
                     + " conv=" + convTotal + " dbuild=" + dbuildTotal
                     + " actionMiss=" + rwxActionViewMisses
-                    + " choosers=" + chooserTotal + "[" + chooserNames + "]"
-                    + " selfDelete=" + selfDeleteTotal);
+                    + " choosers=" + chooserTotal + "[" + chooserNames + "]");
             return cached;
         } catch (RuntimeException ignored) {
             return 0;
@@ -582,10 +579,6 @@ public final class RwxFactoryKind {
     private static final java.util.WeakHashMap<UnitType, Boolean> CHOOSER_CACHE =
             new java.util.WeakHashMap<UnitType, Boolean>();
 
-    /** 建成即自毁的占位建筑判定缓存。 */
-    private static final java.util.WeakHashMap<UnitType, Boolean> SELF_DELETE_CACHE =
-            new java.util.WeakHashMap<UnitType, Boolean>();
-
     /**
      * 开局选择器：建筑型、带 {@code convertTo} 到<b>建筑</b>的动作、且自身没有任何非零造价的产出。
      *
@@ -675,68 +668,6 @@ public final class RwxFactoryKind {
             return false;
         }
         return convertToBuilding;
-    }
-
-    /**
-     * 建成即自毁的占位建筑（模组里的「空气」：price 0、completeAndActive 时 deleteSelf）。
-     * 它永远不该进 AI 的建造候选——建完就消失，等于把建造令扔进水里；
-     * 更糟的是它会自我删除，场上计数恒为 0，于是每 tick 都被重新选中。
-     */
-    public static boolean isSelfDeleting(UnitType type) {
-        if (type == null) {
-            return false;
-        }
-        Boolean cached = SELF_DELETE_CACHE.get(type);
-        if (cached != null) {
-            return cached.booleanValue();
-        }
-        boolean result = computeSelfDeleting(type);
-        SELF_DELETE_CACHE.put(type, Boolean.valueOf(result));
-        return result;
-    }
-
-    private static boolean computeSelfDeleting(UnitType type) {
-        CustomUnitConfig cfg = rwxConfigOf(type);
-        if (cfg == null) {
-            return false;
-        }
-        // RWX：真正的「建完即消失」占位建筑（模组里的「空气」）有两个硬特征：
-        //   1) 零造价——它不消耗任何资源；
-        //   2) deleteSelf 且没有 convertTo 产出——建完不留任何后继。
-        // 之前只查 deleteSelf，把模组里大量「deleteSelf + convertTo」的升级建筑
-        // 全判成了占位（预热 selfDelete=222 / 328），导致建造者能造的楼全被过滤，
-        // AI 一个建筑都不盖。有造价、或带 convertTo 产出的，都不是占位建筑。
-        if (rwxHasAnyCost(type)) {
-            return false;
-        }
-        try {
-            boolean hasDeleteSelf = false;
-            for (CustomActionDef def : cfg.rwxActionDefs()) {
-                if (def == null) {
-                    continue;
-                }
-                // convertTo 到建筑 = 升级链，不是「建完消失」。
-                if (def.actionType == BuildType.convert && def.convertTo != null
-                        && def.convertTo.c() != null) {
-                    return false;
-                }
-                if (def.logicActions == null) {
-                    continue;
-                }
-                FastArrayList actions = def.logicActions;
-                for (int i = 0; i < actions.size(); i++) {
-                    Object logic = actions.get(i);
-                    if (logic instanceof com.corrodinggames.rts.game.units.custom.logic.actions.UnitStatsAction
-                            && ((com.corrodinggames.rts.game.units.custom.logic.actions.UnitStatsAction) logic)
-                            .rwxDeletesSelf()) {
-                        hasDeleteSelf = true;
-                    }
-                }
-            }
-            return hasDeleteSelf;
-        } catch (RuntimeException ignored) {
-            return false;
-        }
     }
 
     /** 单位是否有任何造价（credits 或自定义资源）。取不到时按「没有」处理。 */

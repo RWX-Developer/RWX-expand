@@ -32,6 +32,20 @@ class SlickGameSession(
     private val textInputBridge = SlickTextInputBridge()
 
     /**
+     * 加载阶段计时。引擎的 `loadLevel("...")` 会在每个阶段边界回调一次状态文本，
+     * 这里顺手记时间差，就能得到「点进地图 → 第一帧」的完整分段耗时。
+     * 默认开启（只写 logs/rwx-full.log），`-Drwx.loadTrace=0` 关闭。
+     */
+    private val loadTraceEnabled =
+        System.getProperty("rwx.loadTrace", System.getenv("RWX_LOAD_TRACE") ?: "1") != "0"
+    @Volatile
+    private var loadTraceStartNanos = 0L
+    @Volatile
+    private var loadTraceLastNanos = 0L
+    @Volatile
+    private var loadTraceLines = 0
+
+    /**
      * Wakes [ensureStarted] waiters whenever engine-startup state may have changed. Waiters grab
      * the current future *before* re-checking state, then wait on it, so a signal can never be
      * lost; [signalEngineStartup] swaps in a fresh future and completes the old one.
@@ -723,8 +737,18 @@ class SlickGameSession(
     }
 
     private fun handleMapReady(mapPath: String) {
-        val menuBackgroundReady = requestState.dispatched is SlickSessionRequest.MenuBackground
+        // RWX：不能只看 requestState.dispatched。加载菜单背景的 74 秒里玩家一点菜单，
+        // desired/dispatched 就可能已经切到战斗地图；等 menu3 真正 ready 时这里会被误判成
+        // 战斗地图就绪，CoreUiEventQueue 永远收不到 menuBackgroundReady，表现就是卡在加载页。
+        // 引擎自己的 isMenuBackgroundMap 才是这张图的事实来源，请求状态只作兜底。
+        val engineMenuBackground = runCatching {
+            GameEngine.getInstance()?.isMenuBackgroundMap == true
+        }.getOrDefault(false)
+        val dispatchedMenuBackground = requestState.dispatched is SlickSessionRequest.MenuBackground
+        val menuBackgroundReady = engineMenuBackground || dispatchedMenuBackground
         val viewport = lastSlickViewport
+        // 无论菜单背景还是战斗地图，加载都结束了：先把这一轮的分段计时结账。
+        finishLoadTrace(mapPath)
         if (menuBackgroundReady) {
             markRendererMenuBackgroundReady()
             CoreUiEventQueue.requestMenuBackgroundReady()
@@ -742,13 +766,45 @@ class SlickGameSession(
     }
 
     private fun handleLoadingStatus(text: String) {
+        if (loadTraceEnabled) {
+            val now = System.nanoTime()
+            if (loadTraceStartNanos == 0L) {
+                loadTraceStartNanos = now
+                loadTraceLastNanos = now
+                loadTraceLines = 0
+                io.github.rwx.probe.RwxFullProbe.out("RWX_LOAD_STAGE begin text=$text")
+            } else {
+                val dtMs = (now - loadTraceLastNanos) / 1_000_000L
+                loadTraceLastNanos = now
+                // 只打超过阈值的阶段：`Loading units - N` 每个模组文件一行，全打会淹掉真正的大头。
+                if (dtMs >= 20L && loadTraceLines < 300) {
+                    loadTraceLines++
+                    io.github.rwx.probe.RwxFullProbe.out("RWX_LOAD_STAGE dt=${dtMs}ms text=$text")
+                }
+            }
+        }
         loadingStatusTracker.update(text)
+    }
+
+    /** 地图就绪 = 加载结束，打一行总账并清空计时，下次进图重新开始。 */
+    private fun finishLoadTrace(mapPath: String) {
+        if (!loadTraceEnabled) return
+        val start = loadTraceStartNanos
+        loadTraceStartNanos = 0L
+        loadTraceLastNanos = 0L
+        if (start == 0L) return
+        val totalMs = (System.nanoTime() - start) / 1_000_000L
+        io.github.rwx.probe.RwxFullProbe.out("RWX_LOAD_TOTAL total=${totalMs}ms lines=$loadTraceLines map=$mapPath")
     }
 
     private fun handleMapError(mapPath: String, error: Throwable) {
         val dispatchedRequest = requestState.dispatched
         val failedMapPath = mapPath.takeIf { it.isNotBlank() } ?: dispatchedRequest?.loadingPath
-        val failedMenuBackground = dispatchedRequest is SlickSessionRequest.MenuBackground
+        val engineMenuBackground = runCatching {
+            GameEngine.getInstance()?.isMenuBackgroundMap == true
+        }.getOrDefault(false)
+        val failedMenuBackground = engineMenuBackground ||
+                dispatchedRequest is SlickSessionRequest.MenuBackground
         if (failedMenuBackground || failedMapPath == null || dispatchedRequest?.loadingPath == failedMapPath) {
             // Only drop the request that actually failed: a newer request that replaced it in the
             // meantime must survive this error.

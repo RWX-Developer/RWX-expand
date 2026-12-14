@@ -23,6 +23,16 @@ public class DynamicUnitPath extends Path {
     static Paint c = new Paint();
     static Point d = new Point();
 
+    /**
+     * RWX：本条路径是否真的拿到了一个可用的流场。
+     *
+     * <p>{@code PathSolver} 在建场额度耗尽时会回退 A*，此时 {@code pathPoints} 是真实航点、
+     * 但 {@code flowField} 仍是空的。如果这里照样返回 {@code FlowFieldPathPositionProvider}，
+     * 单位会去查一个空场、拿到 null，把 A* 的结果整个丢掉——表现就是「下了命令原地不动」。
+     * 所以回退路径必须把本标志置 false，让上层走航点分支。
+     */
+    public boolean rwxUseFlow = true;
+
     public DynamicUnitPath(PathEngine pathEngine, boolean z) {
         super(pathEngine, z);
         this.positionProvider = new FlowFieldPathPositionProvider(this);
@@ -30,7 +40,7 @@ public class DynamicUnitPath extends Path {
 
     @Override // com.corrodinggames.rts.gameFramework.pathfinding.Path
     public PathPositionProvider a(BaseUnit baseUnit) {
-        if (a() != null) {
+        if (this.rwxUseFlow && a() != null) {
             return this.positionProvider;
         }
         return null;

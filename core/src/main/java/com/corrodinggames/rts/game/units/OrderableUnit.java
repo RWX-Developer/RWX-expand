@@ -257,6 +257,84 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: aL */
     public int nextCollisionQueryTick;
+
+    // ===== RWX 单位更新 LOD =====
+    /**
+     * 开关：-Drwx.unitLod=0 关闭（回到「每个单位每帧都 update」）。
+     * 默认开启，见 {@link #rwxLodStride()}。
+     */
+    public static final boolean RWX_UNIT_LOD =
+            !"0".equals(System.getProperty("rwx.unitLod", "1"));
+
+    /** 冷档最多隔几帧更新一次（1..8）。-Drwx.unitLodMax=4 */
+    public static final int RWX_UNIT_LOD_MAX = rwxLodMax();
+
+    private static int rwxLodMax() {
+        int v = 4;
+        try {
+            v = Integer.parseInt(System.getProperty("rwx.unitLodMax", "4").trim());
+        } catch (Exception ignored) {
+        }
+        if (v < 1) {
+            v = 1;
+        }
+        if (v > 8) {
+            v = 8;
+        }
+        return v;
+    }
+
+    /** 跳过更新期间累积的 delta，下次真正 update 时一并补上，保证速度/计时在平均意义上不变。 */
+    public float rwxLodAccum;
+
+    /**
+     * 本帧的更新间隔（1 = 每帧）。
+     *
+     * <p>只看单位自身状态与 tick，不看镜头、不看可见性 —— 所以联机锁步下仍然确定。
+     * 分档依据是「这一帧不做会不会出事」：
+     * <ul>
+     *   <li>在动 / 有路径 / 有攻击目标 / 有指令 / 已死 / 传送中 → 每帧（1）</li>
+     *   <li>掉血 / 在建 / 有护甲要衰减 → 每 2 帧（2）</li>
+     *   <li>满血静止、无指令、无目标 → 每 4 帧（{@link #RWX_UNIT_LOD_MAX}）</li>
+     * </ul>
+     * 冷档单位本来 update 里几乎全是空转（movementActiveThisFrame 为 false，不进位移积分），
+     * 真正省下的是 updateMovementLogic 那一整条指令/目标/巡检链。
+     */
+    public int rwxLodStride() {
+        if (!RWX_UNIT_LOD || RWX_UNIT_LOD_MAX <= 1) {
+            return 1;
+        }
+        if (this.isDead || this.pendingPortalTransfer != null) {
+            return 1;
+        }
+        if (this.movementActiveThisFrame || this.collisionActive
+                || this.worldX != 0.0f || this.worldY != 0.0f
+                || this.isPathingActive || this.attackTarget != null
+                || this.isActing || this.getCurrentWaypoint() != null) {
+            return 1;
+        }
+        if (this.currentHealth <= 0.0f) {
+            return 1;
+        }
+        if (this.currentHealth < this.maxHealth || this.buildProgress < 1.0f || this.unitArmor > 0.0f) {
+            return RWX_UNIT_LOD_MAX >= 2 ? 2 : 1;
+        }
+        return RWX_UNIT_LOD_MAX;
+    }
+
+    /** 本帧是否轮到它更新（相位按 objectId 散列，避免同批单位同帧爆发）。 */
+    public boolean rwxLodDue(int tick, int stride) {
+        if (stride <= 1) {
+            return true;
+        }
+        long h = this.objectId * 0x9E3779B97F4A7C15L;
+        int phase = (int) ((h >>> 33) % stride);
+        if (phase < 0) {
+            phase = -phase;
+        }
+        return (tick % stride) == phase;
+    }
+
     public static final UnitList aM;
     public boolean aN;
     public boolean aO;
@@ -339,7 +417,15 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: bp */
     public FastArrayList activeStatusEffects;
     static FastArrayList bq;
-    public static boolean L = false;
+    /**
+     * RWX：全局「走流场」总开关，默认关闭。
+     *
+     * <p>原版这里是硬编码 false——因为流场挂在 {@code PathEngine.e} 单例上，
+     * 一开就是每单位一次全图 Dijkstra，2000 单位必然崩。
+     * 现在流场由 {@code RwxFlowFieldPool} 按目标簇共享，开关交给
+     * {@code -Drwx.flowField=1}；未开启时行为与改动前逐 tick 一致。
+     */
+    public static boolean L = io.github.rwx.pathing.RwxFlowFieldPool.ENABLED;
     public static final UnitCommand[] O = new UnitCommand[0];
     public static final PositionData[] at = new PositionData[0];
 
@@ -488,6 +574,19 @@ public abstract class OrderableUnit extends UnitBase {
         this.aU = null;
     }
 
+    /**
+     * RWX 性能：碰撞重查的相位（0..mod-1）。
+     *
+     * <p>原来用数组下标 {@code i3 % 50} 打散，但密集交火区里同批刷出的单位下标连续，
+     * 相位几乎重合 —— 于是「每 50ms 重查一次」在时间轴上退化成「每 50ms 全城一起查」，
+     * 单帧峰值被放大。改用 objectId 的乘法散列，与分配顺序无关。
+     */
+    private static int rwxCollisionPhase(BaseUnit unit, int mod) {
+        long h = unit.objectId * 0x9E3779B97F4A7C15L;
+        int v = (int) ((h >>> 33) % mod);
+        return v < 0 ? -v : v;
+    }
+
     /* JADX INFO: renamed from: g */
     public static void updateAllUnitCollisions(float f) {
         byte b;
@@ -511,13 +610,14 @@ public abstract class OrderableUnit extends UnitBase {
                     if (orderableUnit.isMoving) {
                         f2 = orderableUnit.radius + 7.0f;
                         if (orderableUnit.nearbyCollisionSize > 9) {
-                            orderableUnit.nextCollisionQueryTick = i + 200 + (i3 % 50);
+                            orderableUnit.nextCollisionQueryTick = i + 200 + rwxCollisionPhase(orderableUnit, 50);
                         } else {
-                            orderableUnit.nextCollisionQueryTick = i + 50 + (i3 % 50);
+                            orderableUnit.nextCollisionQueryTick = i + 50 + rwxCollisionPhase(orderableUnit, 50);
                         }
                     } else {
                         f2 = orderableUnit.radius + 5.0f;
-                        orderableUnit.nextCollisionQueryTick = i + 250 + (i3 % 50);
+                        // RWX 性能：静止单位自己不动，被推由别人主动调用，不需要 250ms 就重查一次。
+                        orderableUnit.nextCollisionQueryTick = i + 400 + rwxCollisionPhase(orderableUnit, 50);
                     }
                     orderableUnit.nearbyCollisionSize = (byte) 0;
                     unitList.clear();
@@ -532,7 +632,7 @@ public abstract class OrderableUnit extends UnitBase {
                         orderableUnit.resolveSoftCollisionWithUnit(baseUnitArrA2[i5], f, true);
                     }
                     if (orderableUnit.nearbyCollisionSize > 9 && orderableUnit.timeAliveStamp > i - 400) {
-                        orderableUnit.nextCollisionQueryTick = gameEngine.gameTimeMillis + (perfCollisions ? 40 + (i3 % 20) : 5 + (i3 % 5));
+                        orderableUnit.nextCollisionQueryTick = gameEngine.gameTimeMillis + (perfCollisions ? 40 + rwxCollisionPhase(orderableUnit, 20) : 5 + rwxCollisionPhase(orderableUnit, 5));
                         orderableUnit.collisionActive = true;
                     }
                 }
@@ -872,7 +972,10 @@ public abstract class OrderableUnit extends UnitBase {
         float fD;
         float fFastCos;
         float fFastSin;
+        // RWX：objects 段内部细分。rwxT==0 表示未开剖析，后续 mark 立即返回，几乎零成本。
+        long rwxT = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
         super.update(f);
+        rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_BASE, rwxT);
         if (this.movementActiveThisFrame) {
             this.movementActiveThisFrame = false;
         }
@@ -911,6 +1014,7 @@ public abstract class OrderableUnit extends UnitBase {
             }
             if (!bk()) {
                 updateMovementLogic(f);
+                rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_MOVE, rwxT);
             }
             for (int i2 = 0; i2 < techLevel; i2++) {
                 UnitMovementData unitMovementData2 = this.movementLevels[i2];
@@ -980,6 +1084,7 @@ public abstract class OrderableUnit extends UnitBase {
             }
             if (this.movementActiveThisFrame && I() && this.parentEntity == null) {
                 applyPositionChange(f, gameEngine, fFastCos2, moveYAxisScaling);
+                rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_APPLY, rwxT);
             }
             if (this.needsRecalculation) {
                 this.needsRecalculation = false;
@@ -2510,6 +2615,7 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: k */
     public void updateMovementLogic(float f) {
         GameEngine gameEngine = GameEngine.getInstance();
+        long rwxT = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
         rwxExpireUnreachableOrder(gameEngine);
         if (this.targetUnit != null) {
             this.targetUnit = null;
@@ -2548,6 +2654,7 @@ public abstract class OrderableUnit extends UnitBase {
             UnitCommandType unitCommandType = currentWaypoint.commandType;
             if (unitCommandType == UnitCommandType.move || unitCommandType == UnitCommandType.attackMove || unitCommandType == UnitCommandType.patrol) {
                 updateMoveAttackMovePatrolCommand(f, currentWaypoint, unitStateTracker, z);
+                rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_PATH, rwxT);
             } else if (unitCommandType == UnitCommandType.attack) {
                 updateAttackCommand(f, currentWaypoint, unitStateTracker);
             } else if (unitCommandType == UnitCommandType.build) {
@@ -2595,7 +2702,9 @@ public abstract class OrderableUnit extends UnitBase {
             this.pathRetryCount = (byte) 0;
         }
         updateAttackTargeting(gameEngine, f);
+        rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_TARGET, rwxT);
         updateMovementStateFromCommand(gameEngine, f, currentWaypoint, unitStateTracker);
+        rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_STATE, rwxT);
     }
 
     /* JADX INFO: renamed from: a */
@@ -2823,11 +2932,14 @@ public abstract class OrderableUnit extends UnitBase {
         UnitCommand currentWaypoint;
         boolean zI = I();
         // RWX：先把「站不住的终点」迁到最近可站格，再消费求解结果，最后做定时路线巡检。
+        long rwxSt = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
         rwxMigrateBlockedEndpoint(gameEngine);
+        rwxSt = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_MIGRATE, rwxSt);
         if (this.aU != null) {
             applyPendingPathResult(gameEngine);
         }
         rwxRouteWatch(gameEngine);
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_WATCH, rwxSt);
         if (this.transportedBy != null && (this.transportedBy.isDead || !this.transportedBy.isAlive())) {
             setTransportParent((OrderableUnit) null);
         }
@@ -2908,7 +3020,9 @@ public abstract class OrderableUnit extends UnitBase {
                 }
             }
         }
+        long rwxTowardT = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
         applyMovementToward(f, unitStateTracker, unitCommand, zI);
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_TOWARD, rwxTowardT);
     }
 
     /* JADX INFO: renamed from: a */
@@ -3112,6 +3226,7 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: a */
     private void queryNearbyCollisionUnits(GameEngine gameEngine, float f, float f2) {
+        long rwxT = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
         aQ.a(f2);
         gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aQ);
         if (aQ.callbackCount != 0) {
@@ -3120,6 +3235,7 @@ public abstract class OrderableUnit extends UnitBase {
                 gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aR);
             }
         }
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_COLLQ, rwxT);
     }
 
     /* JADX INFO: renamed from: ac */
@@ -4262,7 +4378,20 @@ public abstract class OrderableUnit extends UnitBase {
         GameEngine gameEngine = GameEngine.getInstance();
         PathEngine pathEngine = gameEngine.pathfindingEngine;
         TileMap tileMap = gameEngine.tileMap;
-        Path pathA = pathEngine.a(z2);
+        // RWX：流场是 O(地图格数) 的固定成本（12 万格量级），两格距离也建一张全图 Dijkstra 是纯亏。
+        // 只有超过 MIN_DIST_TILES 的长途才走流场，短途继续用 A*（几百个节点就够）。
+        boolean rwxFlow = false;
+        if (L) {
+            float rwxTileSize = tileMap.tileWorldSizeX;
+            if (rwxTileSize <= 0.0f) {
+                rwxTileSize = 1.0f;
+            }
+            float rwxDx = f - this.posX;
+            float rwxDy = f2 - this.posY;
+            float rwxTiles = (float) Math.sqrt((rwxDx * rwxDx) + (rwxDy * rwxDy)) / rwxTileSize;
+            rwxFlow = rwxTiles >= io.github.rwx.pathing.RwxFlowFieldPool.MIN_DIST_TILES;
+        }
+        Path pathA = pathEngine.a(z2, rwxFlow);
         tileMap.setCursorTileIndexFromWorldPoint(this.posX, this.posY);
         boolean z4 = false;
         if (bb() || this.isRotating) {
@@ -4438,6 +4567,15 @@ public abstract class OrderableUnit extends UnitBase {
     private void rwxMigrateBlockedEndpoint(GameEngine gameEngine) {
         if (!RwxRouteTuning.MIGRATE_ENDPOINT || !this.isPathingActive || isAirborne()) {
             return;
+        }
+        // RWX 性能：终点格状态是秒级事件，没必要每帧查瓦片。按 objectId 错相，
+        // 每 ENDPOINT_CHECK_TICKS 个 tick 检查一次，全体单位均匀摊到不同帧。
+        int rwxEvery = RwxRouteTuning.ENDPOINT_CHECK_TICKS;
+        if (rwxEvery > 1) {
+            int rwxPhase = (int) (((this.objectId * 0x9E3779B97F4A7C15L) >>> 59) % rwxEvery);
+            if ((gameEngine.currentTick % rwxEvery) != rwxPhase) {
+                return;
+            }
         }
         UnitCommand waypoint = getCurrentWaypoint();
         if (waypoint == null || !rwxCanMigrateEndpoint(waypoint.commandType)) {

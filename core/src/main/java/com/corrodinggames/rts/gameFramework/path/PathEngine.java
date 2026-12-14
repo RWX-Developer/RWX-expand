@@ -428,13 +428,22 @@ public final class PathEngine {
     }
 
     public Path a(boolean z) {
-        Path path;
-        if (OrderableUnit.L) {
-            path = new DynamicUnitPath(this, z);
-        } else {
-            path = new Path(this, z);
+        return a(z, OrderableUnit.L);
+    }
+
+    /**
+     * RWX：按「本条请求是否走流场」显式选择路径实现。
+     *
+     * <p>原来只看全局 {@code OrderableUnit.L}，一开就全军走流场；但流场是 O(地图格数) 的
+     * 固定成本，两格距离的移动也去建一张全图 Dijkstra 显然是亏的。调用方
+     * （{@code OrderableUnit.createPathToTarget}）会按起终点距离决定用哪种，
+     * 短距离仍走 A*。
+     */
+    public Path a(boolean z, boolean flow) {
+        if (flow) {
+            return new DynamicUnitPath(this, z);
         }
-        return path;
+        return new Path(this, z);
     }
 
     public void a(Path path, boolean z) {

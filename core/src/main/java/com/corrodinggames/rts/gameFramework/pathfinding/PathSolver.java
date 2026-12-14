@@ -108,11 +108,45 @@ public final class PathSolver implements Runnable {
         return rwxUse2;
     }
 
+    /**
+     * RWX：流场请求的三路分发。
+     *
+     * <p>1) 池命中 → 直接用共享场，零计算；
+     * <p>2) 池未命中但本 tick 还有建场额度 → 自己跑一次全图 Dijkstra，结果进池；
+     * <p>3) 额度耗尽 → 回退 A*（{@link #e()}），并把 {@code rwxUseFlow} 置 false，
+     * 这样 {@code DynamicUnitPath.a(BaseUnit)} 不会返回流场位置提供者，
+     * 单位会照旧按 A* 给出的航点走。
+     *
+     * <p>为什么第 3 路必须存在：建场是 O(地图格数) 的固定成本（12 万格量级），
+     * 一次移动命令会瞬间涌入上千个请求。如果全部同步建场，那一帧必然爆掉。
+     * 让超预算的请求走 A*（短路径只有几百个节点）反而是最便宜的调度。
+     */
+    private LinkedList rwxResolveFlowField(DynamicUnitPath dup) {
+        if (!io.github.rwx.pathing.RwxFlowFieldPool.ENABLED) {
+            dup.rwxUseFlow = true;
+            f();
+            return t;
+        }
+        int tick = GameEngine.getInstance().currentTick;
+        FlowField cached = io.github.rwx.pathing.RwxFlowFieldPool.acquire(dup.movementType, dup.endTileX, dup.endTileY, tick);
+        if (cached != null) {
+            dup.flowField = cached;
+            dup.rwxUseFlow = true;
+            return t;
+        }
+        if (io.github.rwx.pathing.RwxFlowFieldPool.tryReserveBuild(tick)) {
+            dup.rwxUseFlow = true;
+            f();
+            return t;
+        }
+        dup.rwxUseFlow = false;
+        return e();
+    }
+
     public void b() {
         LinkedList linkedListE;
         if (this.D instanceof DynamicUnitPath) {
-            f();
-            linkedListE = t;
+            linkedListE = rwxResolveFlowField((DynamicUnitPath) this.D);
         } else {
             // RWX：-Drwx.pathing=2 走并行新求解器（A* + 边界安全的吸附策略），默认仍用旧实现。
             linkedListE = rwxUseSolver2() ? RwxPathSolver2.solve(this, this.D) : e();
@@ -1033,6 +1067,8 @@ public final class PathSolver implements Runnable {
         b.c = n4;
         b.d = n5;
         e.flowField = b;
+        // RWX：刚建好的场进共享池，后续同簇目标的单位直接复用，不再各自跑一遍全图 Dijkstra。
+        io.github.rwx.pathing.RwxFlowFieldPool.publish(e.movementType, e.endTileX, e.endTileY, b, GameEngine.getInstance().currentTick);
         PathEngine.e = e;
         this.z = GameEngine.getCurrentTimeMillis();
         if (PathEngine.a) {

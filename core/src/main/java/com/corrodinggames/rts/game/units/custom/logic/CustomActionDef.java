@@ -290,6 +290,15 @@ public class CustomActionDef {
     /* JADX INFO: renamed from: aN */
     public com.corrodinggames.rts.game.units.custom.logic.ActionType aiUse = com.corrodinggames.rts.game.units.custom.logic.ActionType.auto;
 
+    /**
+     * RWX：该动作在 {@code completeAndActive} 时执行 {@code deleteSelf}。
+     *
+     * <p>只用于窄口径识别“建成即消失”的隐藏占位建筑（如模组里的「空气」）。
+     * 普通 {@code convertTo} 升级链即使带 {@code deleteSelf} 也不会命中这个组合，
+     * 因为它们的构建入口不是隐藏触发器。
+     */
+    public boolean rwxSelfDeleteOnCompleteAndActive = false;
+
     public String a() {
         if (this.text != null) {
             return this.text.b();

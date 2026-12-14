@@ -242,6 +242,19 @@ public final class AIController extends PlayerTeam {
     /* JADX INFO: renamed from: bG */
     public float aiUnitManagementTimer;
 
+    /**
+     * RWX：AI 周期相位是否已按队伍错开（只做一次）。
+     *
+     * <p>原来每个 AI 的 {@code attackTimerEasy}/{@code resourceMultiplierEasy} 都从 0 起算、
+     * 同一帧跨过阈值，于是 8 个 AI 的 40ms 级重算（updateAILogic / zone 全扫）撞在同一帧，
+     * 台架实测 teamAI 峰值 45ms 而均值只有 0.19ms —— 典型的多路同时爆发。
+     * 按 teamColorId 给初值加偏移后，单个周期内各 AI 落在不同帧，均值不变、峰值摊平。
+     */
+    private boolean rwxAiPhaseShifted;
+
+    /** RWX：AI 周期相位错开开关，-Drwx.aiPhase=0 关闭（回到所有 AI 同帧爆发）。 */
+    static final boolean RWX_AI_PHASE = !"0".equals(System.getProperty("rwx.aiPhase", "1"));
+
     /* JADX INFO: renamed from: bH */
     ArrayList unitsToProcess;
 
@@ -1290,12 +1303,138 @@ public final class AIController extends PlayerTeam {
         return null;
     }
 
+    /** AI 管理链路诊断：每队最多 4 次，进图后每 600 tick 一次。 */
+    private int rwxTeamDiagCount = 0;
+    /**
+     * RWX：自上次诊断以来 zone 资源分的峰值。
+     *
+     * <p>为什么需要它：{@code resourceScore} 是个锯齿波——每 25 秒（=600 tick）才被累加一次，
+     * 累加到 50 就消费掉并清零。而诊断也正好每 600 tick 采一次，两个周期完全重合，
+     * 于是每次采样都落在锯齿波的同一个相位上（实测同一个队伍的 {@code resEasy}
+     * 四次采样数值一模一样）。只看瞬时值会得出「某队分数恒为 0，卡在门槛」的错误结论，
+     * 而那只是混叠。记峰值才反映「这 600 tick 里它到底有没有推进」。
+     */
+    private float rwxZoneScorePeak = -1.0f;
+
+    /** 每 tick 更新 zone 分数峰值。纯诊断，不参与任何决策，不影响锁步结果。 */
+    private void rwxTrackZoneScore() {
+        for (AIStrategyNode node : this.strategyNodes) {
+            if (node instanceof BaseZone) {
+                float s = ((BaseZone) node).resourceScore;
+                if (s > this.rwxZoneScorePeak) {
+                    this.rwxZoneScorePeak = s;
+                }
+            }
+        }
+    }
+
+    private void rwxDiagTeam() {
+        if (rwxTeamDiagCount >= 4) {
+            return;
+        }
+        GameEngine ge = GameEngine.getInstance();
+        // RWX：采样点按队伍错开 97 tick，避免和 600 tick 的 zone 周期共振（见 rwxZoneScorePeak 注释）。
+        if (ge == null || ge.isMenuBackgroundMap || (ge.currentTick + this.teamId * 97) % 600 != 0) {
+            return;
+        }
+        rwxTeamDiagCount++;
+        int zones = 0;
+        float bestScore = -1.0f;
+        String builderScan = "";
+        for (AIStrategyNode node : this.strategyNodes) {
+            if (node instanceof BaseZone) {
+                zones++;
+                if (((BaseZone) node).resourceScore > bestScore) {
+                    bestScore = ((BaseZone) node).resourceScore;
+                }
+                if (builderScan.isEmpty()) {
+                    builderScan = ((BaseZone) node).rwxBuilderScanSummary();
+                }
+            }
+        }
+        int buildings = 0;
+        StringBuilder unitNames = new StringBuilder();
+        BaseUnit[] rwxSnap = rwxTeamUnits();
+        int rwxSnapN = Math.min(this.rwxSnapSize, rwxSnap.length);
+        for (int i = 0; i < rwxSnapN; i++) {
+            BaseUnit u = rwxSnap[i];
+            if (u == null || u.isDead || !u.isAlive()) {
+                continue;
+            }
+            UnitType t = u.r();
+            if (t == null) {
+                continue;
+            }
+            if (t.isBuildingUnit()) {
+                buildings++;
+            }
+            if (unitNames.length() < 180) {
+                if (unitNames.length() > 0) {
+                    unitNames.append(',');
+                }
+                unitNames.append(t.getUnitTypeDescriptionShort());
+            }
+        }
+        io.github.rwx.probe.RwxFullProbe.out("RWX_TEAM_DIAG team=" + this.teamId
+                + " tick=" + ge.currentTick + " canBuild=" + this.canBuild
+                + " scouting=" + this.enableScouting + " mgrTimer=" + (int) this.aiUnitManagementTimer
+                + " choiceDone=" + this.rwxStartingChoiceDone
+                + " zones=" + zones + " bestScore=" + (int) bestScore
+                + " peakScore=" + (int) this.rwxZoneScorePeak
+                + " unitCount=" + this.unitCount
+                + " buildings=" + buildings
+                + " snapSize=" + this.rwxSnapSize
+                + " units=[" + unitNames + "]"
+                + " resEasy=" + (int) this.resourceMultiplierEasy
+                + " atkEasy=" + (int) this.attackTimerEasy
+                + " builderScan{" + builderScan + "}");
+        this.rwxZoneScorePeak = -1.0f;
+    }
+
     @Override // com.corrodinggames.rts.game.PlayerTeam
     /* JADX INFO: renamed from: a */
     public void updateTeam(float f) {
         BaseUnit anySelectableUnitForTeam;
         super.updateTeam(f);
         GameEngine gameEngine = GameEngine.getInstance();
+        // RWX：AI 周期相位错开。必须放在本方法**所有 return 之前**：
+        // 早期 AI 会因 canBuild/enableScouting 直接 return，等真正开始管理时
+        // attackTimerEasy 已经累积了几十帧的随机时长，偏移就失效了（实测 7 个 AI
+        // 全部撞回同一帧）。放在最前面才能保证初值真的是 0 + shift。
+        if (RWX_AI_PHASE && !this.rwxAiPhaseShifted) {
+            this.rwxAiPhaseShifted = true;
+            // 用 teamId 而不是 getTeamColorId()：后者是「颜色编号」，多个 AI 队伍可以共用
+            // 同一个颜色（实测 7 个 AI 全部返回 3），拿它当相位会退化成「还是同帧爆发」。
+            int rwxShift = (this.teamId & 15) * 9;
+            // 直接赋值而不是累加：AI 真正进入管理阶段时这些计时器往往已经累积了几十帧
+            // （canBuild 阶段先 return），累加会让初值跨过阈值 → 全部立刻触发，相位失效。
+            this.attackTimerEasy = rwxShift;
+            this.attackTimerNormal = 0.0f;
+            this.attackTimerHard = (this.teamId & 15) * 12;
+            this.attackTimerInsane = (this.teamId & 15) * 12;
+            // RWX：zone 计时器必须保持在 25 以上。原版 initializeController() 给的是
+            // 50 + teamId*2，就是为了让第一个 tick 立刻跑一次 zone 扫描（否则 AI 开局干等）。
+            // 之前这里写成 (teamId&15)*1.5（0～22.5），全部落到阈值以下，
+            // 开局要空转最多 25 秒才做第一次建造决策——这就是「开局变慢」的真正原因。
+            // 现在写成 25 + shift：既保留「第一个 tick 立即开工」，又保留队伍间的相位错开
+            // （超出部分会被下一次触发减掉 25，等价于把相位设成 shift）。
+            this.resourceMultiplierEasy = 25.0f + (this.teamId & 15) * 1.5f;
+            this.resourceMultiplierNormal = 0.0f;
+            io.github.rwx.probe.RwxPerf.out("RWX_AI_PHASE team=" + this.teamId
+                    + " shift=" + rwxShift
+                    + " easy=" + this.attackTimerEasy
+                    + " zone=" + this.resourceMultiplierEasy);
+        }
+        // RWX：AI 管理链路诊断。进图后每 600 tick 每个 AI 打一次，最多 4 次。
+        rwxTrackZoneScore();
+        rwxDiagTeam();
+        // RWX：开局选择器的 convertTo 在模组里可能写了 10s buildSpeed，
+        // 第二个选择器要等 600 tick 才变基地，玩家感知就是「选阵营很慢」。
+        // 只对 AI 自己刚下发的开局选择动作临时提高队列建造速率，不改模组配置、
+        // 不影响玩家手动选择；命令仍是正常 convertTo，锁步结果一致。
+        if (!this.rwxStartingChoiceBoostUntil.isEmpty()) {
+            rwxBoostStartingChoiceQueues(gameEngine.currentTick);
+        }
         if (this.canBuild || this.enableScouting) {
             return;
         }
@@ -1468,8 +1607,41 @@ public final class AIController extends PlayerTeam {
 
     /** 上次扫描开局选择器的 tick。 */
     private long rwxStartingChoiceTick = -1L;
-    /** 已经成功下发过选择令；之后不再扫描。 */
+    /**
+     * 已经完成整条开局选择链：队伍里不再存在任何「开局选择器」。
+     *
+     * <p>RWX：这里不能在下发第一条 convertTo 后就永久置 true。这个模组是两段式选择：
+     * 「选择阵营」→「选择专精迷你 / MC / 安东星」→ 真正的基地。
+     * 旧实现第一条令一发出就锁死，AI 永远停在第二个选择器上，
+     * 队伍快照只有选择器、zone 里没有 builder，于是整局不建造也不升级。
+     */
     private boolean rwxStartingChoiceDone = false;
+    /** 每个选择器实例已经下发过的选择动作，防止同一单位被重复入队。 */
+    private final java.util.IdentityHashMap<BaseUnit, String> rwxStartingChoiceIssued =
+            new java.util.IdentityHashMap<BaseUnit, String>();
+    /** 对应下发 tick；超过重试间隔后允许对同一个选择器再试一次，防止动作静默吞掉。 */
+    private final java.util.IdentityHashMap<BaseUnit, Long> rwxStartingChoiceIssuedTick =
+            new java.util.IdentityHashMap<BaseUnit, Long>();
+    /**
+     * 下发时该单位的类型。convertTo 可能复用同一个 BaseUnit 对象、只改类型，
+     * 这时旧实例去重会把“已经变成下一段选择器”的对象继续挡 900 tick。
+     * 类型变化即视为新选择器，立即允许下一段。
+     */
+    private final java.util.IdentityHashMap<BaseUnit, UnitType> rwxStartingChoiceIssuedType =
+            new java.util.IdentityHashMap<BaseUnit, UnitType>();
+    /** 同一个选择器同一动作的重试间隔：10 秒级 convertTo 没走完前不重复入队。 */
+    private static final long RWX_STARTING_CHOICE_RETRY_TICKS = 900L;
+    /**
+     * 开局选择动作的最低建造速率（每 tick 的进度增量）。
+     * 0.02 ≈ 50 tick / 0.8 秒完成一次 convertTo；只覆盖模组里 10s 的慢速选择器，
+     * 已经瞬发（b >= 1）的动作保持原样。
+     */
+    private static final float RWX_STARTING_CHOICE_MIN_BUILD_RATE = 0.02f;
+    /** 下发开局选择后，持续检查队列并加速的时间窗口。 */
+    private static final long RWX_STARTING_CHOICE_BOOST_TICKS = 120L;
+    /** 已下发、等待 convertTo 队列出现的单位 -> 加速截止 tick。 */
+    private final java.util.IdentityHashMap<BaseUnit, Long> rwxStartingChoiceBoostUntil =
+            new java.util.IdentityHashMap<BaseUnit, Long>();
     /** 选择日志条数（限流）。 */
     private int rwxStartingChoiceLogs = 0;
     /** 未满足可用条件的诊断日志条数（限流）。 */
@@ -1478,8 +1650,9 @@ public final class AIController extends PlayerTeam {
     /**
      * 开局定阵营 / 定专精。
      *
-     * <p>模组的「选择阵营 / 选择专精」是一个建筑型单位，它的 convertTo 动作会把自己换成
-     * 真正的基地并顺带刷出开局建筑。它是整局唯一的产能来源。
+     * <p>模组的「选择阵营 / 选择专精」是建筑型单位，它的 convertTo 动作会把自己换成
+     * 下一级选择器或真正的基地并顺带刷出开局建筑。它是整局唯一的产能来源。
+     * 这个整合包里实际是两段链：选择阵营 → 选择专精 → 真正的基地。
      *
      * <p>问题不是动作看不见或不可用 —— 动作就在 AI 的可选列表里。问题是没有任何一条
      * <em>自动选择</em>路径会挑中它：
@@ -1492,7 +1665,8 @@ public final class AIController extends PlayerTeam {
      *
      * <p>这里单独走一条路：只要本队还有「开局选择器」，就从它自己的可选动作里
      * 挑 convertTo 建筑的那个并下发，不看经济门槛、不看管理节流。
-     * 重复下发由动作自身的入队计数挡住，选完之后单位类型变了自然不再扫。
+     * 同一选择器同一动作由 RWX_STARTING_CHOICE_RETRY_TICKS 限频；整条链只有在
+     * 队伍里再也找不到任何选择器时才算完成，确保两段式选阵营能走到真正的基地。
      */
     private void rwxIssueStartingChoice() {
         if (this.rwxStartingChoiceDone) {
@@ -1507,6 +1681,8 @@ public final class AIController extends PlayerTeam {
             return;
         }
         this.rwxStartingChoiceTick = tick;
+        rwxCleanupStartingChoiceIssued();
+        boolean anyChooser = false;
         BaseUnit[] rwxAr = rwxTeamUnits();
         int rwxSz = Math.min(this.rwxSnapSize, rwxAr.length);
         io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, rwxSz);
@@ -1526,11 +1702,29 @@ public final class AIController extends PlayerTeam {
                 if (unitType == null || !RwxFactoryKind.isStartingChooser(unitType)) {
                     continue;
                 }
+                anyChooser = true;
                 // pass 0 只认模组显式标了「开局可选」的单位；pass 1 收其余选择器
                 if ((RwxFactoryKind.isPickableStartingChooser(unitType) ? 0 : 1) != pass) {
                     continue;
                 }
                 OrderableUnit orderable = (OrderableUnit) baseUnit;
+                // RWX：convertTo 完成后可能复用同一个 BaseUnit 对象、只把类型换成下一段
+                // 选择器。旧逻辑按实例去重，会把新选择器继续挡在 900 tick 重试窗口里，
+                // 实测第二段固定在 tick=906。类型变了就清掉旧记录，立即允许下一段。
+                UnitType rwxIssuedType = this.rwxStartingChoiceIssuedType.get(orderable);
+                if (rwxIssuedType != null && rwxIssuedType != unitType) {
+                    this.rwxStartingChoiceIssued.remove(orderable);
+                    this.rwxStartingChoiceIssuedTick.remove(orderable);
+                    this.rwxStartingChoiceIssuedType.remove(orderable);
+                }
+                // RWX：同一个选择器实例只要已经下过任意一条选择令，就在重试窗口内整体跳过。
+                // 否则「选择专精迷你」会在 A 已入队、B/C 仍可见时继续把 B、C 也入队，
+                // 造成一段式单位收到多条互斥 convertTo，表现为部分 AI 卡在 2 个单位。
+                Long rwxChooserIssuedTick = this.rwxStartingChoiceIssuedTick.get(orderable);
+                if (rwxChooserIssuedTick != null
+                        && tick - rwxChooserIssuedTick.longValue() < RWX_STARTING_CHOICE_RETRY_TICKS) {
+                    continue;
+                }
                 ArrayList<AbstractUnitAction> actions;
                 try {
                     actions = orderable.getAvailableActions();
@@ -1540,6 +1734,13 @@ public final class AIController extends PlayerTeam {
                 if (actions == null) {
                     continue;
                 }
+                // RWX：先把这一层所有可选阵营/专精收集齐，再按队伍确定性地挑一个。
+                // 旧实现直接取动作表第一项，于是 7 个 AI 全选「选择专精迷你 → 迷你基地A」，
+                // 用户看到的就是「AI 只会选一个阵营」。这里用 teamId + mapSeed 做确定性散列：
+                // 同一张图、同一队伍永远同一选择，联机不会分叉，但不同 AI 会分散到各阵营。
+                ArrayList<AbstractUnitAction> rwxFactionActions = new ArrayList<AbstractUnitAction>();
+                ArrayList<UnitType> rwxFactionTargets = new ArrayList<UnitType>();
+                boolean rwxAnyBlocked = false;
                 for (AbstractUnitAction action : actions) {
                     if (!(action instanceof CustomAction)) {
                         continue;
@@ -1557,8 +1758,6 @@ public final class AIController extends PlayerTeam {
                     if (target == null || !target.isBuildingUnit()) {
                         continue;
                     }
-                    // 只作为安全检查：模组这关的动作本来就在 AI 可选列表里，
-                    // 卡住的原因是没人自动挑它，不是 isVisible。canAfford 顺带挡住重复入队。
                     boolean rwxVisible;
                     boolean rwxAfford;
                     try {
@@ -1568,29 +1767,108 @@ public final class AIController extends PlayerTeam {
                         continue;
                     }
                     if (!rwxVisible || !rwxAfford) {
-                        // 诊断用：万一某个选择器的动作确实不可用，能看出是条件判 false
-                        // 还是价格不够 / 已经入队。正常情况下这行不该出现。
-                        if (this.rwxStartingChoiceBlockLogs < 12) {
-                            this.rwxStartingChoiceBlockLogs++;
-                            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION_BLOCK unit="
-                                    + unitType.getUnitTypeDescriptionShort()
-                                    + " action=" + action.getActionIdString()
-                                    + " visible=" + rwxVisible + " afford=" + rwxAfford);
-                        }
+                        rwxAnyBlocked = true;
                         continue;
                     }
-                    if (issueUnitAction(orderable, action)) {
-                        this.rwxStartingChoiceDone = true;
-                        if (this.rwxStartingChoiceLogs < 12) {
-                            this.rwxStartingChoiceLogs++;
-                            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION unit="
-                                    + unitType.getUnitTypeDescriptionShort()
-                                    + " action=" + action.getActionIdString()
-                                    + " -> " + target.getUnitTypeDescriptionShort());
-                        }
-                        return;
-                    }
+                    rwxFactionActions.add(action);
+                    rwxFactionTargets.add(target);
                 }
+                if (rwxFactionActions.isEmpty()) {
+                    if (rwxAnyBlocked && this.rwxStartingChoiceBlockLogs < 12) {
+                        this.rwxStartingChoiceBlockLogs++;
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION_BLOCK unit="
+                                + unitType.getUnitTypeDescriptionShort()
+                                + " pool=0/visibleOrAfford=false");
+                    }
+                    continue;
+                }
+                int rwxPick = ((this.teamId * 31 + this.mapSeed) & 0x7fffffff)
+                        % rwxFactionActions.size();
+                AbstractUnitAction action = rwxFactionActions.get(rwxPick);
+                UnitType target = rwxFactionTargets.get(rwxPick);
+                String rwxChoiceKey = String.valueOf(action.getActionIdString())
+                        + "->" + String.valueOf(target.getUnitTypeDescriptionShort());
+                if (issueUnitAction(orderable, action)) {
+                    this.rwxStartingChoiceIssued.put(orderable, rwxChoiceKey);
+                    this.rwxStartingChoiceIssuedTick.put(orderable, Long.valueOf(tick));
+                    this.rwxStartingChoiceIssuedType.put(orderable, unitType);
+                    this.rwxStartingChoiceBoostUntil.put(
+                            orderable, Long.valueOf(tick + RWX_STARTING_CHOICE_BOOST_TICKS));
+                    // RWX：不能在这里结束整条链。两段式模组发完第一段后，
+                    // 新生成的「选择专精XXX」仍然是 starting chooser，必须继续往下选。
+                    // 只有扫描到全队没有任何 chooser 时才算完成。
+                    // RWX：经验库只采样 1 号 AI 的战绩，口径与结束时的单位统计一致
+                    if (io.github.rwx.ai.learn.AiExperienceRecorder.isSampleTeam(this.teamId)) {
+                        io.github.rwx.ai.learn.AiExperienceRecorder.noteFaction(
+                                target.getUnitTypeDescriptionShort());
+                    }
+                    if (this.rwxStartingChoiceLogs < 12) {
+                        this.rwxStartingChoiceLogs++;
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTION team=" + this.teamId
+                                + " tick=" + tick
+                                + " unit=" + unitType.getUnitTypeDescriptionShort()
+                                + " action=" + action.getActionIdString()
+                                + " -> " + target.getUnitTypeDescriptionShort()
+                                + " pool=" + rwxFactionActions.size() + " pick=" + rwxPick);
+                    }
+                    return;
+                }
+            }
+        }
+        // RWX：整条选择链完成的唯一判据是「当前队伍里没有任何开局选择器」。
+        // 注意 anyChooser 是在本轮扫描里设置的；如果某个 chooser 的动作暂时不可见 / 买不起，
+        // 这里仍是 true，下一轮会继续重试，不会把 AI 永久卡在半路。
+        if (!anyChooser) {
+            this.rwxStartingChoiceDone = true;
+        }
+    }
+
+    /**
+     * 把 AI 刚下发的开局选择 convertTo 队列临时加速。
+     *
+     * <p>只改 {@code Projectile.b}（每 tick 建造进度增量），不改动作、不改造价、
+     * 不改选择结果。模组里 {@code 选择专精} 常写 {@code buildSpeed:10s}，
+     * 这里把它压到约 50 tick 完成，让 AI 更快进入正常建造阶段。
+     */
+    private void rwxBoostStartingChoiceQueues(long tick) {
+        java.util.Iterator<BaseUnit> it = this.rwxStartingChoiceBoostUntil.keySet().iterator();
+        while (it.hasNext()) {
+            BaseUnit unit = it.next();
+            Long until = this.rwxStartingChoiceBoostUntil.get(unit);
+            if (unit == null || unit.isDead || !unit.isAlive()
+                    || until == null || tick > until.longValue()) {
+                it.remove();
+                continue;
+            }
+            if (!(unit instanceof FactoryQueueInterface)) {
+                continue;
+            }
+            FastArrayList<Projectile> queue = ((FactoryQueueInterface) unit).dx();
+            if (queue == null || queue.size <= 0) {
+                continue;
+            }
+            for (int i = 0; i < queue.size; i++) {
+                Projectile projectile = queue.get(i);
+                if (projectile != null && projectile.b > 0.0f
+                        && projectile.b < RWX_STARTING_CHOICE_MIN_BUILD_RATE) {
+                    projectile.b = RWX_STARTING_CHOICE_MIN_BUILD_RATE;
+                }
+            }
+        }
+    }
+
+    /** 清理已经死亡或不再属于开局选择器的实例，避免 IdentityHashMap 长局累积。 */
+    private void rwxCleanupStartingChoiceIssued() {
+        if (this.rwxStartingChoiceIssued.isEmpty()) {
+            return;
+        }
+        java.util.Iterator<BaseUnit> it = this.rwxStartingChoiceIssued.keySet().iterator();
+        while (it.hasNext()) {
+            BaseUnit u = it.next();
+            if (u == null || u.isDead || !RwxFactoryKind.isStartingChooser(u.r())) {
+                it.remove();
+                this.rwxStartingChoiceIssuedTick.remove(u);
+                this.rwxStartingChoiceIssuedType.remove(u);
             }
         }
     }

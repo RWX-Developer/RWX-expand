@@ -97,7 +97,20 @@ public final class RwxPerf {
     public static final int AI_CANB = 35;
     public static final int AI_CNT = 36;
     public static final int AI_FCR = 37;
-    private static final int SECTIONS = 38;
+    // RWX：objects 段（单位 update 总时长）内部细分。objects 占了近一半帧时，
+    // 但"慢在移动积分、目标搜索还是瓦片碰撞"必须分开记，否则优化只能靠猜。
+    // 注意：uTarget / uCollQ / uPath 都在 uMove 之内，是重叠计数，不是并列项。
+    public static final int U_BASE = 38;    // BaseUnit.update（血量/护甲/特效计时）
+    public static final int U_MOVE = 39;    // updateMovementLogic 总计
+    public static final int U_TARGET = 40;  // updateAttackTargeting
+    public static final int U_COLLQ = 41;   // queryNearbyCollisionUnits（空间索引目标搜索）
+    public static final int U_APPLY = 42;   // applyPositionChange（瓦片阻塞判定）
+    public static final int U_PATH = 43;    // updateMoveAttackMovePatrolCommand（路径跟随）
+    public static final int U_STATE = 44;   // updateMovementStateFromCommand（巡检/重寻路/状态）
+    public static final int U_TOWARD = 45;  // applyMovementToward（朝目标转向与加速）
+    public static final int U_MIGRATE = 46; // rwxMigrateBlockedEndpoint（终点迁移，RWX 自加）
+    public static final int U_WATCH = 47;   // rwxRouteWatch（路线巡检，RWX 自加）
+    private static final int SECTIONS = 48;
     private static final String[] NAMES = {
             "commands", "objects", "spatial", "collision", "custom",
             "teams", "effects", "minimap", "pathing", "teamAI", "defeat",
@@ -105,7 +118,9 @@ public final class RwxPerf {
             "aiScan", "aiStrat", "aiAtk", "aiTryB", "aiBld",
             "cDrain", "cExec", "cReplay", "cMods", "cTeamSG", "cFog",
             "aiFAB", "aiGBB", "aiTBU", "cNet",
-            "aiCanB", "aiCnt", "aiFCR"};
+            "aiCanB", "aiCnt", "aiFCR",
+            "uBase", "uMove", "uTarget", "uCollQ", "uApply", "uPath", "uState", "uToward",
+            "uMigrate", "uWatch"};
 
     // RWX：剖析默认开启（老师双击 RWX.exe 时没有环境变量，上一局数据就是这么丢的）；
     // 关掉用 RWX_PROF=0。每 600 tick/帧各写一行到 logs\rwx-prof.log，尖峰帧多一行，量很小。
@@ -119,6 +134,23 @@ private static boolean ON = "1".equals(trimmedEnv("RWX_PROF")) || RwxFlags.isOn(
 // 安卓：环境变量设不了，只能靠 rwx-flags.txt。而本类可能在容器（Koin）就绪前就被加载，
 // 那时读不到存储根 → ON 被定死为 false。所以允许在头几帧重新判定一次，并打一行自证日志。
 private static boolean onResolved;
+
+    /**
+     * 单位内部细分开关。必须声明在 ON 之后：Java 静态字段按声明顺序初始化，
+     * 若写在 NAMES 附近（ON 之前），这里读到的 ON 恒为 false，埋点永远不生效。
+     * 关掉用 -Drwx.profUnit=0：2000 单位时每帧多出约 2.4 万次 nanoTime（≈0.6ms），
+     * 会明显污染 objects 段本身的读数，所以做 A/B 时关掉它更准。
+     */
+    public static boolean profUnit() {
+        int c = profUnitCache;
+        if (c < 0) {
+            c = "0".equals(System.getProperty("rwx.profUnit", "1")) ? 0 : 1;
+            profUnitCache = c;
+        }
+        return ON && c == 1;
+    }
+
+    private static int profUnitCache = -1;
 
     /** 全量探针可以把本剖析器一起点亮；仍保持默认关，且只打一次自证日志。 */
     public static synchronized void enableFromFullProbe(String reason) {

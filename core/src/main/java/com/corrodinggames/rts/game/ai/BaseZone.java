@@ -9,6 +9,7 @@ import com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface;
 import com.corrodinggames.rts.game.units.custom.AnimationSet;
 import com.corrodinggames.rts.game.units.custom.AnimationTag;
 import com.corrodinggames.rts.game.units.custom.CustomUnitConfig;
+import com.corrodinggames.rts.game.units.custom.logic.CustomActionDef;
 import com.corrodinggames.rts.game.units.custom.price.UnitPrice;
 import com.corrodinggames.rts.game.units.management.UnitListIterator;
 import com.corrodinggames.rts.gameFramework.Command;
@@ -721,10 +722,11 @@ public class BaseZone extends AIStrategyNode {
         for (UnitType unitType2 : rwxCandidates) {
             if (!unitType2.isBuildingUnit()) continue;
             rwxCandN++;
-            // RWX：建成即自毁的占位建筑（模组里的「空气」）永远不进候选。
-            // 它建完就 deleteSelf，场上计数恒为 0，于是每轮都被重新选中，
-            // 把建造令无限扔在一个什么也不产的东西上。
-            if (RwxFactoryKind.isSelfDeleting(unitType2)) continue;
+            // RWX：不再使用 selfDelete 名单过滤。该名单靠猜测模组动作语义，
+            // 会把大量 deleteSelf + convertTo 的升级建筑 / 普通建筑误杀，
+            // 实际效果就是 AI 少选或选不到其他阵营的建筑。
+            // 这里只排除能确证的隐藏占位建筑：零造价 + 完全隐藏 + 建成即自删。
+            if (rwxIsHiddenSelfDeletingPlaceholder(unitType2)) continue;
             rwxPassN++;
             long tCanB = io.github.rwx.probe.RwxPerf.now();
             boolean rwxCanB = canBuild(unitType2);
@@ -991,8 +993,9 @@ public class BaseZone extends AIStrategyNode {
                     rwxNames.append(((UnitType) rwxT).getUnitTypeDescriptionShort());
                 }
             }
-            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_SRC builder="
-                    + rwxBuilder.r().getUnitTypeDescriptionShort()
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILD_SRC team=" + this.aiController.teamId
+                    + " tick=" + rwxTick
+                    + " builder=" + rwxBuilder.r().getUnitTypeDescriptionShort()
                     + " src=" + (rwxBuilderSet == null ? "zone" : "builder")
                     + " types=" + (rwxBuilderSet == null ? -1 : rwxBuilderSet.size())
                     + " [" + rwxNames + "]"
@@ -1016,6 +1019,47 @@ public class BaseZone extends AIStrategyNode {
             }
         }
         return unitType;
+    }
+
+    /**
+     * 窄口径识别“隐藏占位建筑”：模组作者用它触发一次性效果，建成立刻删掉自己。
+     *
+     * <p>典型定义是 {@code 空气}：零造价、编辑器/小地图隐藏、不可选、不可直接攻击、
+     * 零视野，且只有一个 {@code hiddenAction_trigger_remove} 在
+     * {@code completeAndActive} 时执行 {@code deleteSelf}。这类单位场上计数恒为 0，
+     * 旧逻辑“已有 1 个就不再造”拦不住，必须在候选入口直接排除。
+     *
+     * <p>刻意<b>不使用</b>泛化 selfDelete 名单：普通 {@code convertTo} 升级建筑也可能是
+     * {@code deleteSelf + convertTo}，它们仍然允许进入候选。
+     */
+    private static boolean rwxIsHiddenSelfDeletingPlaceholder(UnitType type) {
+        if (!(type instanceof CustomUnitConfig)) {
+            return false;
+        }
+        CustomUnitConfig c = (CustomUnitConfig) type;
+        if (c.canAttack || c.isFactory || c.p() || c.canRepairUnits || c.canRepairBuildings) {
+            return false;
+        }
+        if (!c.isUnselectable || !c.canNotBeDirectlyAttacked || c.showInEditor || c.showOnMinimap) {
+            return false;
+        }
+        if (c.unitStats != null && c.unitStats.fogOfWarSightRange > 0) {
+            return false;
+        }
+        UnitPrice price = type.u();
+        if (price == null || price.b() > 0) {
+            return false;
+        }
+        java.util.List<CustomActionDef> rwxDefs = c.rwxActionDefs();
+        if (rwxDefs == null) {
+            return false;
+        }
+        for (CustomActionDef rwxDef : rwxDefs) {
+            if (rwxDef != null && rwxDef.rwxSelfDeleteOnCompleteAndActive) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1502,6 +1546,11 @@ public class BaseZone extends AIStrategyNode {
             sb.append(u.aC == this ? "(here)" : u.aC == null ? "(aC=null)" : "(otherZone)");
             sb.append(u.r().m() ? "[B]" : "[-]");
             sb.append(u.r() instanceof CustomUnitConfig ? (((CustomUnitConfig) u.r()).useAsBuilder ? "U" : "u") : "?");
+            // RWX：isPrimary 的三条口径逐条摊开，否则「某阵营几乎不盖楼」只能靠猜。
+            // F=是工厂队列 P=动作表里能产出东西 I=被 isUnitInside 认可
+            sb.append(u instanceof FactoryQueueInterface ? "F" : "f");
+            sb.append(rwxCanProduceAnything(u) ? "P" : "p");
+            sb.append(isUnitInside(u) ? "I" : "i");
             sb.append(' ');
         }
         return sb.toString().trim();
@@ -1518,6 +1567,9 @@ public class BaseZone extends AIStrategyNode {
         BaseUnit[] units = this.aiController.rwxTeamUnits();
         int size = Math.min(this.aiController.rwxSnapSize, units.length);
         io.github.rwx.probe.RwxPerf.aiHitAdd(io.github.rwx.probe.RwxPerf.HIT_SNAP, size);
+        // RWX：建造者链路诊断。只在进图后头几分钟每 600 tick 打一次，
+        // 用来定位「AI 选完阵营就再也不建造」——看队伍快照里到底有没有可用建造者。
+        rwxDiagBuilder(size, units);
         if (size <= 0) {
             return null;
         }
@@ -1554,6 +1606,54 @@ public class BaseZone extends AIStrategyNode {
             return ou;
         }
         return null;
+    }
+
+    /** 建造者链路诊断：把最近一次扫描的结果存下来，由队伍诊断统一输出。 */
+    private int rwxBuilderDiagCount = 0;
+    private String rwxBuilderScanSummary = "";
+
+    /** 最近一次建造者扫描的摘要，给 {@code RWX_TEAM_DIAG} 用。 */
+    public String rwxBuilderScanSummary() {
+        return this.rwxBuilderScanSummary;
+    }
+
+    private void rwxDiagBuilder(int size, BaseUnit[] units) {
+        // RWX：原来这里要求 currentTick % 600 == 0 才记，但本方法只在 zone 分数够、
+        // 真正去挑建造者的那几 tick 被调用（实测是 96/746/946…），永远撞不上 600 的倍数，
+        // 于是「AI 有建造者却什么都不盖」这个最需要数据的问题，日志里一行都没有。
+        // 现在改成每次扫描都留一份摘要，由 AIController 的队伍诊断按固定节奏打出来。
+        if (size <= 0) {
+            this.rwxBuilderScanSummary = "snap=0";
+            return;
+        }
+        rwxBuilderDiagCount++;
+        int builders = 0, capable = 0, inZone = 0, buildAction = 0, idle = 0, passed = 0;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < size; i++) {
+            BaseUnit u = units[i];
+            if (u == null || u.isDead || !u.isAlive() || u.team != this.aiController) continue;
+            builders++;
+            if (sb.length() < 160) {
+                sb.append(u.r().getUnitTypeDescriptionShort()).append(' ');
+            }
+            if (!(u instanceof OrderableUnit) || !rwxIsBuilderCapable(u)) {
+                continue;
+            }
+            capable++;
+            OrderableUnit ou = (OrderableUnit) u;
+            boolean zoneOk = countUnitsForStrategy(u) || isUnitInside(u);
+            boolean hasBuild = rwxHasAnyBuildAction(ou);
+            boolean isIdle = AIUnitActionUtils.isIdleOrReclaiming(ou);
+            if (zoneOk) inZone++;
+            if (hasBuild) buildAction++;
+            if (isIdle) idle++;
+            if (zoneOk && hasBuild && isIdle) passed++;
+        }
+        this.rwxBuilderScanSummary = "snap=" + size + " alive=" + builders
+                + " capable=" + capable + " inZone=" + inZone
+                + " buildAction=" + buildAction + " idle=" + idle
+                + " passed=" + passed
+                + " units=[" + sb.toString().trim() + "]";
     }
 
     private int rwxBuilderRR = 0;
@@ -1601,6 +1701,56 @@ public class BaseZone extends AIStrategyNode {
     }
 
     private static int rwxDiagCounter = 0;
+
+    /**
+     * 这个单位能不能「产出点什么」（不管产出的是建筑还是兵）。
+     *
+     * <p>存在的理由：模组里有一类总部（实测 ACGN 的 {@code ACGN总部}）三个特征全不占——
+     * 不产资源（{@code getResourceRate()==0}）、不是建造者（{@code useAsBuilder=false}）、
+     * 也不是建筑。但它确实是工厂，能产出「建造独眼巨人」这种建造单位。
+     *
+     * <p>{@code refreshUnitCounts()} 里判断 {@code isPrimary} 的三条老口径
+     * （产资源 / 是建造者）对它全部落空，于是 {@code isPrimary} 恒为 false，
+     * {@code updateZone()} 里整块建造逻辑被跳过——表现就是「这个阵营的 AI 几乎不盖楼」。
+     * 补上「能产出东西」这一条，口径是「这块地方能自己长大」，不按名字硬编码。
+     */
+    private static boolean rwxCanProduceAnything(BaseUnit baseUnit) {
+        // 只有「建筑」才可能是这种基地。加这个前置是为了性能：
+        // rwxZoneScan 每个 zone 周期会对区内每个单位跑一次本方法，
+        // 大规模对局里一个 zone 能塞上百个单位，直接对战斗单位也遍历动作表纯属浪费。
+        if (!baseUnit.r().isBuildingUnit()) {
+            return false;
+        }
+        if (!(baseUnit instanceof FactoryQueueInterface)) {
+            return false;
+        }
+        if (!(baseUnit instanceof OrderableUnit)) {
+            return false;
+        }
+        ArrayList actions = ((OrderableUnit) baseUnit).getAvailableActions();
+        if (actions == null) {
+            return false;
+        }
+        for (Object o : actions) {
+            AbstractUnitAction action = (AbstractUnitAction) o;
+            UnitType consider = action.getAiConsiderSameAsBuildingUnitType();
+            if (consider != null) {
+                return true;
+            }
+            if (action.getAttachedUnitType() != null) {
+                return true;
+            }
+            // RWX：造兵动作走的是 QueueUnitAction，产出类型挂在 getUnitType() 上，
+            // 而不是 getAttachedUnitType()。ACGN总部 就是这种情况：
+            // 它只把「建造独眼巨人」塞进工厂队列，动作表里没有 attached 类型，
+            // 只查 attached 会把它判成「什么都不会产」。
+            if (action instanceof com.corrodinggames.rts.game.units.actions.QueueUnitAction
+                    && action.getUnitType() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /* JADX INFO: renamed from: f */
     private OrderableUnit findAvailableBuilderForUnitType(UnitType unitType) {
@@ -2646,6 +2796,12 @@ public class BaseZone extends AIStrategyNode {
                 // 所以「能承担建造的单位」只提升 isPrimary，不进回收池——之前塞进 buildingsInZone
                 // 的后果是 AI 把自家建造者当成回收目标拆掉。
                 this.isPrimary = true;
+            } else if (rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
+                // RWX：第三类基地——不产资源、不是建造者，但是个能产东西的工厂
+                // （ACGN总部 就是这种）。少了这一条，该阵营的 isPrimary 恒为 false，
+                // 建造逻辑整条被跳过，表现是「这个阵营的 AI 几乎不盖楼」。
+                // 只抬 isPrimary，不进 buildingsInZone（那是回收目标池）。
+                this.isPrimary = true;
             }
         }
         this.unitTypesInZone.clear();
@@ -2716,6 +2872,11 @@ public class BaseZone extends AIStrategyNode {
                 this.isPrimary = true;
                 this.buildingsInZone.add(baseUnit);
             } else if (rwxIsBuilderCapable(baseUnit) && isUnitInside(baseUnit)) {
+                this.isPrimary = true;
+            } else if (rwxCanProduceAnything(baseUnit) && isUnitInside(baseUnit)) {
+                // RWX：第三类基地——不产资源、不是建造者，但是个能产东西的工厂
+                // （ACGN总部 就是这种）。少了这一条，该阵营的 isPrimary 恒为 false，
+                // 建造逻辑整条被跳过。只抬 isPrimary，不进 buildingsInZone（回收池）。
                 this.isPrimary = true;
             }
         }

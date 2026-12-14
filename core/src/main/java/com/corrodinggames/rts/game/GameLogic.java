@@ -639,6 +639,8 @@ public class GameLogic extends GameEngine {
     @Override // com.corrodinggames.rts.gameFramework.GameEngine
     /* JADX INFO: renamed from: a */
     public void loadLevel(boolean z, boolean z2, GameMode gameMode) {
+        // RWX：经验库的采集账本按局清零。只读、不写游戏状态，不影响锁步。
+        io.github.rwx.ai.learn.AiExperienceRecorder.resetForNewGame();
         beginLoadingStatus("Loading map data", 8);
         loadLevel("Loading map data");
         InGameMenuController surfaceHolder;
@@ -1529,6 +1531,9 @@ public class GameLogic extends GameEngine {
     static final int RWX_COLLISION_STRIDE = rwxPropInt("rwx.collisionStride", 2);
     static final int RWX_CUSTOM_STRIDE = rwxPropInt("rwx.customStride", 2);
 
+    /** RWX：单位 LOD 分档命中数（每 600 tick 输出一次），用来验证降频到底覆盖了多少单位。 */
+    private static int rwxLodHot, rwxLodWarm, rwxLodCold;
+
     private static String rwxPropTrimmed(String rwxKey, String rwxDef) {
         String rwxVal = System.getProperty(rwxKey, rwxDef);
         return rwxVal == null ? rwxDef : rwxVal.trim();
@@ -1580,6 +1585,13 @@ public class GameLogic extends GameEngine {
         { long t0 = io.github.rwx.probe.RwxPerf.now(); ModScheduler.tick(); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.C_MODS, t0); }
         { long t0 = io.github.rwx.probe.RwxPerf.now(); PlayerTeam.g(f); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.C_TEAMSG, t0); }
         io.github.rwx.probe.RwxProbe.tick(this.currentTick);
+        // RWX：经验库的峰值采样（内部每 60 tick 才遍历一次单位表）
+        io.github.rwx.ai.learn.AiExperienceRecorder.sampleTick(this, this.currentTick);
+        // RWX：流场池的过期清理与命中率诊断。未启用时两个调用都是空转（ENABLED 常量折叠）。
+        io.github.rwx.pathing.RwxFlowFieldPool.tick(this.currentTick);
+        if (io.github.rwx.pathing.RwxFlowFieldPool.ENABLED && this.currentTick % 600 == 0) {
+            io.github.rwx.probe.RwxPerf.out("RWX_FLOW " + io.github.rwx.pathing.RwxFlowFieldPool.stats());
+        }
         if (this.tileMap != null) {
             { long t0 = io.github.rwx.probe.RwxPerf.now(); this.tileMap.updateFogLogicFrame(f); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.C_FOG, t0); }
         }
@@ -1621,6 +1633,33 @@ public class GameLogic extends GameEngine {
                         continue;
                     }
                     gameObject.update(f * RWX_UNIT_STRIDE);
+                } else if (gameObject instanceof OrderableUnit) {
+                    // RWX：按单位自身热度的分档 LOD。热档（在动/有指令/有目标/掉血）每帧，
+                    // 冷档（满血静止无指令）隔几帧。delta 累加补偿，平均速度不变。
+                    OrderableUnit rwxOu = (OrderableUnit) gameObject;
+                    int rwxStride = rwxOu.rwxLodStride();
+                    if (rwxStride > 1) {
+                        if (rwxStride == 2) {
+                            rwxLodWarm++;
+                        } else {
+                            rwxLodCold++;
+                        }
+                        if (!rwxOu.rwxLodDue(this.currentTick, rwxStride)) {
+                            rwxOu.rwxLodAccum += f;
+                            continue;
+                        }
+                        float rwxDelta = f + rwxOu.rwxLodAccum;
+                        rwxOu.rwxLodAccum = 0.0f;
+                        gameObject.update(rwxDelta);
+                    } else {
+                        rwxLodHot++;
+                        // 由冷转热：丢弃累积量。冷档单位速度恒为 0，累积的是「静止时长」，
+                        // 补进去会让它刚接到命令时瞬移一小段，观感更差。
+                        if (rwxOu.rwxLodAccum != 0.0f) {
+                            rwxOu.rwxLodAccum = 0.0f;
+                        }
+                        gameObject.update(f);
+                    }
                 } else {
                     gameObject.update(f);
                 }
@@ -1717,6 +1756,14 @@ public class GameLogic extends GameEngine {
             this.teamStats.update();
         }
         io.github.rwx.probe.RwxPerf.stateSum(this.currentTick, this.networkEngine.stateChecksum);
+        if (this.currentTick % 600 == 0) {
+            io.github.rwx.probe.RwxPerf.out("RWX_LOD tick=" + this.currentTick
+                    + " hot=" + rwxLodHot + " warm=" + rwxLodWarm + " cold=" + rwxLodCold
+                    + " lod=" + (OrderableUnit.RWX_UNIT_LOD ? OrderableUnit.RWX_UNIT_LOD_MAX : 0));
+            rwxLodHot = 0;
+            rwxLodWarm = 0;
+            rwxLodCold = 0;
+        }
         this.gameStatistics.b();
         io.github.rwx.probe.RwxPerf.endFrame(rwxT, this.currentTick, transactionalArrayListDK.size(), System.identityHashCode(this));
         // RWX_FULL：只读计数，不改列表；pendingCount 是本帧开头抓到的快照长度。

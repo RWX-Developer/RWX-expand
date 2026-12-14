@@ -249,6 +249,11 @@ public class CustomUnitConfigParser {
     /* JADX INFO: renamed from: s */
     static String lastErrorMessage = null;
 
+    /** RWX：上一次 RWX_LOAD_PHASE 输出时刻，用来算真实墙钟（LoadPhase.o 是线程累加值）。 */
+    private static long statsWallStartNanos = System.nanoTime();
+    /** RWX：RWX_LOAD_PHASE 已经输出过几轮，便于区分「引擎初始化」和「进图重载」。 */
+    private static int statsWallCycles = 0;
+
     /* JADX INFO: renamed from: a */
     public static void addImageMemory(int i) {
         if (currentModInfo != null) {
@@ -2389,8 +2394,40 @@ public class CustomUnitConfigParser {
                 customUnitConfig.mainTurretIndex = customUnitConfig.mainTurret.turretIndex;
                 recordLoadPhaseTime(jA, LoadPhase.unitParsePartB);
                 long jA3 = PerformanceProfiler.a();
-                if (iniFile.hasKeyStartingWith("core", "action_")) {
-                    for (int i6 = 0; i6 <= 50; i6++) {
+                // RWX：原来只要有任意一个 action_ 键，就无条件把 0..50 全部盲跑一遍。
+                // parseCustomActionDef 里哪怕索引不存在，也会执行几十次 ini 查询、UnitPrice.a、
+                // LogicBoolean 解析和对象创建，最后才因为 z3=false 丢弃结果。
+                // 战争黎明模组 592 个单位 × 51 次空解析 = 3 万次，实测 actionParse 从
+                // core 阶段的 1.1 秒暴涨到 90~116 秒，是启动 41 秒的最大单项。
+                //
+                // 优化：一次遍历 core 段键名，解析出真实出现的 action_N_ 索引，只跑这些。
+                // 不能改成 51 次 hasKeyStartingWith——那个方法每次都全量扫 keySet，
+                // 51 次反而比原来更慢（实测 cycle2 wall 24s → 45s）。
+                // 语义：仍跑 0..50 中"有任一 action_N_ 键"的索引；IGNORE 值的键也算存在
+                // （和原 hasKeyStartingWith 一致），所以"显式屏蔽继承 action"的行为保留。
+                boolean[] rwxActionIndexPresent = new boolean[51];
+                @SuppressWarnings("unchecked")
+                java.util.Map<String, String> rwxCoreKeys =
+                        (java.util.Map<String, String>) iniFile.getSectionsMap().get("core");
+                if (rwxCoreKeys != null) {
+                    for (String rwxKey : rwxCoreKeys.keySet()) {
+                        if (rwxKey.startsWith("action_") && rwxKey.length() > 8) {
+                            int rwxUnderscore = rwxKey.indexOf('_', 7);
+                            if (rwxUnderscore > 7) {
+                                try {
+                                    int rwxIndex = Integer.parseInt(rwxKey.substring(7, rwxUnderscore));
+                                    if (rwxIndex >= 0 && rwxIndex <= 50) {
+                                        rwxActionIndexPresent[rwxIndex] = true;
+                                    }
+                                } catch (NumberFormatException ignored) {
+                                    // 非数字索引：原来的循环也不会处理，忽略
+                                }
+                            }
+                        }
+                    }
+                }
+                for (int i6 = 0; i6 <= 50; i6++) {
+                    if (rwxActionIndexPresent[i6]) {
                         parseCustomActionDef(customUnitConfig, iniFile, "core", "action_" + i6 + "_", VariableScope.nullOrMissingString + i6, false, false);
                     }
                 }
@@ -3179,6 +3216,7 @@ public class CustomUnitConfigParser {
                     throw new ConfigParseException("[" + str + "]" + str2 + "autoTriggerOnEventRecursionLimit: Cannot be > 100");
                 }
             }
+            boolean rwxCompleteAndActiveTrigger = false;
             if (string16 != null && (arrayListCreateLocalizedString = parseCustomEventEntries(str, str2 + "autoTriggerOnEvent", string16)) != null) {
                 if (arrayListCreateLocalizedString.size() < 1) {
                     throw new ConfigParseException("[" + str + "]" + str2 + "autoTriggerOnEvent: Expected 1 or more options, got:" + arrayListCreateLocalizedString.size());
@@ -3186,6 +3224,9 @@ public class CustomUnitConfigParser {
                 for (CustomEventParseEntry customEventParseEntry : arrayListCreateLocalizedString) {
                     try {
                         UnitEventType unitEventType = (UnitEventType) IniFile.parseEnum(customEventParseEntry.a, (Enum) null, UnitEventType.class);
+                        if (unitEventType == UnitEventType.completeAndActive) {
+                            rwxCompleteAndActiveTrigger = true;
+                        }
                         if (arrayList == null) {
                             arrayList = new ArrayList();
                         }
@@ -3235,6 +3276,17 @@ public class CustomUnitConfigParser {
                         arrayList.add(customEventBinding);
                     } catch (ConfigParseException e) {
                         throw new ConfigParseException("[" + str + "]" + str2 + "autoTriggerOnEvent: " + e.getMessage(), e);
+                    }
+                }
+            }
+            // RWX：把“建成即自删”的组合语义固化为标记，AI 用它精确排除隐藏占位建筑。
+            // 不按单位名/动作名做名单判断，也不把普通 convertTo 升级误判为占位。
+            if (rwxCompleteAndActiveTrigger) {
+                for (Object rwxLogicAction : customActionDef.logicActions) {
+                    if (rwxLogicAction instanceof UnitStatsAction
+                            && ((UnitStatsAction) rwxLogicAction).rwxDeletesSelf()) {
+                        customActionDef.rwxSelfDeleteOnCompleteAndActive = true;
+                        break;
                     }
                 }
             }
@@ -3304,10 +3356,25 @@ public class CustomUnitConfigParser {
 
     /* JADX INFO: renamed from: i */
     public static void logTimingStats() {
-        GameEngine.log("==Timing==");
+        // RWX：原来走 GameEngine.log，release 构建里被静音，等于这套统计从来没被人看见。
+        // 改走 RwxFullProbe，一行输出全部阶段，直接进 logs/rwx-full.log。
+        //
+        // 口径说明（重要）：LoadPhase.o 是**所有线程累加**的 CPU 时间，并行解析时
+        // 会达到墙钟的 N 倍，不能直接当耗时读。所以这里同时打 wall（自上次输出以来的
+        // 真实墙钟），wall 才是玩家等待的时间，sum/wall 就是并行度。
+        long now = System.nanoTime();
+        long wallMs = (now - statsWallStartNanos) / 1000000L;
+        statsWallStartNanos = now;
+        statsWallCycles++;
+        StringBuilder sb = new StringBuilder("RWX_LOAD_PHASE cycle=").append(statsWallCycles)
+                .append(" wall=").append(wallMs).append("ms");
+        double total = 0.0d;
         for (LoadPhase loadPhase : LoadPhase.values()) {
-            GameEngine.log(loadPhase.name() + ": " + PerformanceProfiler.a(loadPhase.o));
+            sb.append(' ').append(loadPhase.name()).append('=').append(Math.round(loadPhase.o)).append("ms");
+            total += loadPhase.o;
         }
+        sb.append(" sum=").append(Math.round(total)).append("ms");
+        io.github.rwx.probe.RwxFullProbe.out(sb.toString());
     }
 
     /* JADX INFO: renamed from: j */

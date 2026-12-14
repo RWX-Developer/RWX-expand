@@ -629,6 +629,12 @@ public class UnitGroup extends AIUnitGroupBase {
                             } else {
                                 commandNewCommandForTeam.setAttackTarget(this.attackTarget, true);
                             }
+                            // RWX：经验库记录首次主动进攻时机（只采样 1 号 AI）
+                            if (io.github.rwx.ai.learn.AiExperienceRecorder.isSampleTeam(
+                                    this.aiController.teamId)) {
+                                io.github.rwx.ai.learn.AiExperienceRecorder.noteFirstAttack(
+                                        gameEngine.currentTick);
+                            }
                             setGroupName("attacking main target");
                         }
                     }

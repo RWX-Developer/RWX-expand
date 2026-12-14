@@ -49,6 +49,16 @@ public final class RwxRouteTuning {
     /** 日志行数上限。 */
     public static final int LOG_LIMIT;
 
+    /**
+     * 终点迁移的检查间隔（tick）。0/1 = 每帧都查（旧行为）。
+     *
+     * <p>理由：终点格能不能站，只会在「有建筑落成 / 地形被改 / 被单位长期占住」时变化，
+     * 属于秒级事件；而 {@code rwxMigrateBlockedEndpoint} 原本每帧对每个在途单位做一次
+     * 瓦片查询。2000 单位实测这一段占 uState 的可观比例，节流后只影响「首次发现终点被堵」
+     * 的延迟（≤N tick，约 130ms），迁移结果本身仍按「原始终点格」缓存。
+     */
+    public static final int ENDPOINT_CHECK_TICKS;
+
     static {
         CHECK_TICKS = intValue("rwx.routeCheck", "RWX_ROUTE_CHECK", 5, 0, 120);
         REPATH_COOLDOWN_TICKS = intValue("rwx.routeCooldown", "RWX_ROUTE_COOLDOWN", 60, 0, 6000);
@@ -59,6 +69,7 @@ public final class RwxRouteTuning {
         MIGRATE_MAX_RADIUS = intValue("rwx.routeMigrateRadius", "RWX_ROUTE_MIGRATE_RADIUS", 24, 1, 96);
         REPATH_MAX_PER_ORDER = intValue("rwx.routeRepathMax", "RWX_ROUTE_REPATH_MAX", 6, 0, 64);
         LOG_LIMIT = intValue("rwx.routeLog", "RWX_ROUTE_LOG", 120, 0, 100000);
+        ENDPOINT_CHECK_TICKS = intValue("rwx.endpointEvery", "RWX_ENDPOINT_EVERY", 8, 1, 120);
     }
 
     private static int intValue(String property, String env, int fallback, int min, int max) {

@@ -345,6 +345,25 @@ public final class AiEconomy {
                 mult *= 1.4f;
             }
         }
+        // RWX：对局经验库只在这里施加影响 —— 把历史上"赢的那几局爱造的兵"加权。
+        // adviceFor 内部按 (地图,难度) 缓存，对局中只读，不改任何游戏状态，
+        // 因此不会破坏锁步确定性；-Drwx.aiLearn=0 可整体关掉。
+        if (type != null && io.github.rwx.ai.learn.AiExperience.enabled()) {
+            try {
+                com.corrodinggames.rts.gameFramework.GameEngine engine =
+                        com.corrodinggames.rts.gameFramework.GameEngine.getInstance();
+                if (engine != null) {
+                    io.github.rwx.ai.learn.AiExperienceAdvice advice =
+                            io.github.rwx.ai.learn.AiExperience.adviceFor(
+                                    io.github.rwx.ai.learn.AiExperience.normalizeMapKey(
+                                            engine.getCurrentMapPath()),
+                                    io.github.rwx.ai.learn.AiExperienceRecorder.difficultyName(engine));
+                    mult *= (float) advice.unitWeight(type.getUnitTypeDescriptionShort());
+                }
+            } catch (Throwable ignored) {
+                // 经验库出问题就当没有建议，保持原有权重
+            }
+        }
         if (mult < 0.02f) {
             mult = 0.02f;
         } else if (mult > 2.5f) {
