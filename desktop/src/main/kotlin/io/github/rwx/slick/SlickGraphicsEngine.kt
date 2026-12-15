@@ -87,6 +87,15 @@ class SlickGraphicsEngine private constructor(
     private var height: Int = targetTexture?.height() ?: 1
     private var transform = TransformState()
     private val transformStack = ArrayDeque<TransformState>()
+    private val transformPool = ArrayDeque<TransformState>()
+    // RWX：记住上一次真正下发到 GL/Slick 的裁剪区。
+    // 每个单位绘制都会 i()/j()（保存/恢复变换），原来 j() 无条件 applyClip() -> flush VAO 批
+    // + glEnable/glDisable(GL_SCISSOR_TEST)，等于每个单位强制拆成单独的 draw call，合批全废。
+    // 裁剪区没变就不碰 GL。
+    private var appliedClipValid = false
+    private var appliedClipActive = false
+    private val appliedClipRect = RectF()
+    private var appliedClipGraphics: Graphics? = null
     private val paintColorScratch = Color(1f, 1f, 1f, 1f)
     private val imageColorScratch = Color(1f, 1f, 1f, 1f)
     private val clearColorScratch = Color(1f, 1f, 1f, 1f)
@@ -103,6 +112,8 @@ class SlickGraphicsEngine private constructor(
         this.graphics = graphics
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
+        // 每帧首次绑定都强制重下发一次裁剪状态，避免外部（UI 等）改动过 GL scissor 后缓存失真。
+        appliedClipValid = false
         if (targetTexture == null) {
             // The container has set this frame's physical window viewport.
             windowViewport.clear()
@@ -458,12 +469,16 @@ class SlickGraphicsEngine private constructor(
     }
 
     override fun i() {
-        transformStack.addLast(transform.copy())
+        val saved = transformPool.removeFirstOrNull() ?: TransformState()
+        saved.copyFrom(transform)
+        transformStack.addLast(saved)
     }
 
     override fun j() {
         if (transformStack.isNotEmpty()) {
-            transform = transformStack.removeLast()
+            val restored = transformStack.removeLast()
+            transform.copyFrom(restored)
+            transformPool.addLast(restored)
             applyClip()
         }
     }
@@ -1137,6 +1152,7 @@ class SlickGraphicsEngine private constructor(
             Graphics.setCurrent(g)
             Color.setRebindRequired()
             lastActiveGraphics = g
+            appliedClipValid = false
             applyClip(g)
         }
     }
@@ -1144,13 +1160,24 @@ class SlickGraphicsEngine private constructor(
     private fun applyClip(g: Graphics? = graphics) {
         val active = g ?: return
         val clip = transform.clip
+        val empty = clip == null || clip.a()
+        // 裁剪区与上次真正下发的一致时不碰 GL：避免每个单位 i()/j() 都把顶点批冲掉。
+        if (appliedClipValid && appliedClipGraphics === active) {
+            if (empty) {
+                if (!appliedClipActive) return
+            } else if (appliedClipActive
+                && clip!!.a == appliedClipRect.a && clip.b == appliedClipRect.b
+                && clip.c == appliedClipRect.c && clip.d == appliedClipRect.d) {
+                return
+            }
+        }
         // 批处理渲染器把顶点攒在客户端数组里，改 scissor 前必须先把它们送下去，
         // 否则旧的四边形会被新裁剪区重新裁一遍。
         if (slickRendererBatchesQuads) org.newdawn.slick.opengl.renderer.Renderer.get().flush()
-        if (clip == null || clip.a()) {
+        if (empty) {
             active.clearClip()
         } else {
-            val x = clip.a.toInt()
+            val x = clip!!.a.toInt()
             val y = clip.b.toInt()
             val clipWidth = max(1, clip.width().toInt())
             val clipHeight = max(1, clip.height().toInt())
@@ -1172,18 +1199,38 @@ class SlickGraphicsEngine private constructor(
                 )
             }
         }
+        appliedClipValid = true
+        appliedClipGraphics = active
+        appliedClipActive = !empty
+        if (!empty) {
+            appliedClipRect.a = clip!!.a
+            appliedClipRect.b = clip.b
+            appliedClipRect.c = clip.c
+            appliedClipRect.d = clip.d
+        }
     }
 
-    private data class TransformState(
-        var translateX: Float = 0f,
-        var translateY: Float = 0f,
-        var scaleX: Float = 1f,
-        var scaleY: Float = 1f,
-        var rotationDegrees: Float = -90f,
-        var rotationPivotX: Float = 0f,
-        var rotationPivotY: Float = 0f,
-        var clip: RectF? = null,
-    ) {
+    private class TransformState {
+        var translateX: Float = 0f
+        var translateY: Float = 0f
+        var scaleX: Float = 1f
+        var scaleY: Float = 1f
+        var rotationDegrees: Float = -90f
+        var rotationPivotX: Float = 0f
+        var rotationPivotY: Float = 0f
+        var clip: RectF? = null
+
+        fun copyFrom(other: TransformState) {
+            translateX = other.translateX
+            translateY = other.translateY
+            scaleX = other.scaleX
+            scaleY = other.scaleY
+            rotationDegrees = other.rotationDegrees
+            rotationPivotX = other.rotationPivotX
+            rotationPivotY = other.rotationPivotY
+            clip = other.clip
+        }
+
         fun translate(x: Float, y: Float) {
             translateX += x * scaleX
             translateY += y * scaleY
