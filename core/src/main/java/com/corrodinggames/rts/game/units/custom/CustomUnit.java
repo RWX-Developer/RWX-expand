@@ -4428,6 +4428,38 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     static long rwConditionsEvaluated = 0;
     static long rwTriggerFrames = 0;
 
+    /** RWX 诊断：逐个求值本单位的 autoTrigger 条件并返回 名称=结果(调试详情)，不执行动作。 */
+    public String rwxDebugConditions() {
+        StringBuilder sb = new StringBuilder();
+        CustomUnitConfig cfg = this.unitConfig;
+        CustomUnitCondition[][] buckets = {cfg.autoTriggerConditionsEveryFrame, cfg.autoTriggerConditionsEvery4Frames, cfg.autoTriggerConditionsEvery8Frames};
+        String[] bn = {"f", "4", "8"};
+        int n = 0;
+        for (int b = 0; b < buckets.length && n < 16; b++) {
+            CustomUnitCondition[] arr = buckets[b];
+            if (arr == null) {
+                continue;
+            }
+            for (int i = 0; i < arr.length && n < 16; i++) {
+                CustomUnitCondition c = arr[i];
+                n++;
+                boolean r = false;
+                String d = "";
+                try {
+                    d = String.valueOf(c.logicBoolean.getDebugDetails(this));
+                    r = c.logicBoolean.read(this);
+                } catch (Throwable t) {
+                    d = "ERR:" + t;
+                }
+                if (sb.length() > 0) {
+                    sb.append(';');
+                }
+                sb.append(bn[b]).append(':').append(c.conditionName).append('=').append(r).append('(').append(d).append(')');
+            }
+        }
+        return sb.toString();
+    }
+
     public void b(float f, boolean z) {
         CustomUnitConfig customUnitConfig = this.unitConfig;
         if (!customUnitConfig.hasAutoTriggerConditions) {

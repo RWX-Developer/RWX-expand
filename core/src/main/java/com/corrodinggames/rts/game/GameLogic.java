@@ -1797,6 +1797,15 @@ public class GameLogic extends GameEngine {
                     }
                 }
                 sb.append(']');
+                if (ind instanceof com.corrodinggames.rts.game.units.custom.CustomUnit
+                        && io.github.rwx.probe.RwxFlags.resolve("RWX_INDICATOR_TRIG", "RWX_INDICATOR_TRIG") != null) {
+                    try {
+                        sb.append(" trig={")
+                                .append(((com.corrodinggames.rts.game.units.custom.CustomUnit) ind).rwxDebugConditions())
+                                .append('}');
+                    } catch (Throwable ignored) {
+                    }
+                }
                 try {
                     com.corrodinggames.rts.game.units.custom.condition.StoredResources sr = ind.getCustomResources();
                     sb.append(" res={");

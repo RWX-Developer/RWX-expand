@@ -322,17 +322,21 @@ public abstract class OrderableUnit extends UnitBase {
         return RWX_UNIT_LOD_MAX;
     }
 
-    /** 本帧是否轮到它更新（相位按 objectId 散列，避免同批单位同帧爆发）。 */
+    /**
+     * 本帧是否轮到它更新。
+     *
+     * <p>RWX 修复：相位必须与引擎/模组的触发器分桶对齐。CustomUnit 的
+     * every4Frames / every8Frames 自动触发条件只在 {@code (tick + objectId) % 4/8 == 0}
+     * 的帧求值；原来 LOD 相位用 objectId 乘散列常量再取模，和这个相位没有任何关系。
+     * 冷档（4 帧一次）单位一旦错过 4/8 桶，静态中立单位的 autoTrigger 就永远不会被求值
+     * （实机：战场等级指示器 l_UP 涨到 28 万，中/高烈度战争标签始终不加；夜晚切换同理）。
+     * 改成与引擎同一套相位：{@code (tick + objectId) % stride == 0}。
+     */
     public boolean rwxLodDue(int tick, int stride) {
         if (stride <= 1) {
             return true;
         }
-        long h = this.objectId * 0x9E3779B97F4A7C15L;
-        int phase = (int) ((h >>> 33) % stride);
-        if (phase < 0) {
-            phase = -phase;
-        }
-        return (tick % stride) == phase;
+        return ((tick + this.objectId) % stride) == 0;
     }
 
     public static final UnitList aM;
