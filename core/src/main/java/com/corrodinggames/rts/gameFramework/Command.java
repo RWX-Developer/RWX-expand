@@ -687,7 +687,7 @@ public class Command {
         // RWX：落点原样下发，不钳制、也不搬到「最近可站格」。（老师要求：移动、攻击移动一致）
         // 走不到就由寻路判不可达，单位不动；不再出现「命令在角落、单位却开到地图边缘」。
         // 想要旧的钳制+校正：-Drwx.targetFix=1。
-        if ("1".equals(System.getProperty("rwx.targetFix", "0").trim())) {
+        if (io.github.rwx.probe.RwxFlags.isOn("RWX_TARGET_FIX", "rwx.targetFix")) {
             float[] rwxC = rwxClampTarget(f, f2);
             f = rwxC[0];
             f2 = rwxC[1];
@@ -714,7 +714,7 @@ public class Command {
         // RWX：落点原样下发，不钳制、也不搬到「最近可站格」。（老师要求：移动、攻击移动一致）
         // 走不到就由寻路判不可达，单位不动；不再出现「命令在角落、单位却开到地图边缘」。
         // 想要旧的钳制+校正：-Drwx.targetFix=1。
-        if ("1".equals(System.getProperty("rwx.targetFix", "0").trim())) {
+        if (io.github.rwx.probe.RwxFlags.isOn("RWX_TARGET_FIX", "rwx.targetFix")) {
             float[] rwxC = rwxClampTarget(f, f2);
             f = rwxC[0];
             f2 = rwxC[1];
@@ -752,7 +752,7 @@ public class Command {
         // RWX：落点原样下发，不钳制、也不搬到「最近可站格」。（老师要求：移动、攻击移动一致）
         // 走不到就由寻路判不可达，单位不动；不再出现「命令在角落、单位却开到地图边缘」。
         // 想要旧的钳制+校正：-Drwx.targetFix=1。
-        if ("1".equals(System.getProperty("rwx.targetFix", "0").trim())) {
+        if (io.github.rwx.probe.RwxFlags.isOn("RWX_TARGET_FIX", "rwx.targetFix")) {
             float[] rwxC = rwxClampTarget(f, f2);
             f = rwxC[0];
             f2 = rwxC[1];
@@ -891,7 +891,7 @@ public class Command {
         return false;
     }
 
-    /* RWX: 多单位移动时，按各单位当前相对位置算出一圈偏移，保持队形推进。
+    /* RWX：多单位移动时，按各单位当前相对位置算出一圈偏移，保持队形推进。
        单位挤成一坨（间距 < 1 像素）时退化成方阵排布。 */
     private boolean rwxPrepareFormation() {
         this.rwxFormationActive = false;
@@ -975,9 +975,11 @@ public class Command {
        把走廊拐点作为一串短路径点先排进队列，最后才是真实目标。
        每段都很短，A* 预算绰绰有余。 */
 
-    private static final boolean RWX_RP_ENABLED = System.getenv("RWX_RP") == null || !"0".equals(System.getenv("RWX_RP").trim());
+    private static final boolean RWX_RP_ENABLED = !"0".equals(
+            io.github.rwx.probe.RwxFlags.getString("RWX_RP", "rwx.rp", "1"));
     // RWX：默认开（老师常用 RWX.exe 直启，没有环境变量）；RWX_RP_DEBUG=0 关闭
-    private static final boolean RWX_RP_DEBUG = !("0".equals((System.getenv("RWX_RP_DEBUG") == null ? "" : System.getenv("RWX_RP_DEBUG").trim())));
+    private static final boolean RWX_RP_DEBUG = !"0".equals(
+            io.github.rwx.probe.RwxFlags.getString("RWX_RP_DEBUG", "rwx.rpDebug", "1"));
     private static final int RWX_RP_MAX_WAYPOINTS = 16;
     // RWX：走廊探测跑在命令派发线程上，必须给它硬上限，宁可退回原行为也不能卡帧。
     // RWX：老师的设计 —— 走廊参数跟着「体积 + 距离 + 起终点」走，不再是一个固定公式。
@@ -1005,10 +1007,10 @@ public class Command {
     //     2) 额度见底不再直接放弃，而是进入「廉价档」（节点/时限各压到 1/4，跳过宽窄双档搜索）；
     //     3) 欠账有上限（-14ms），既保证不会无限透支，也保证拥堵时走廊仍在工作。
     // 两个参数都能用 rwx-flags.txt 调（安卓）：RWX_AI_CORRIDOR_RATE_MS / RWX_AI_CORRIDOR_CAP_MS。
-    private static final long RWX_AI_CORRIDOR_RATE_NS =
-            Math.max(1L, io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_RATE_MS", 4, 1, 64)) * 1_000_000L;
-    private static final long RWX_AI_CORRIDOR_CAP_NS =
-            Math.max(2L, io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_CAP_MS", 14, 2, 256)) * 1_000_000L;
+    private static final long RWX_AI_CORRIDOR_RATE_NS = io.github.rwx.RwxUnits.msToNs(
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_RATE_MS", "rwx.aiCorridorRateMs", 4, 1, 64));
+    private static final long RWX_AI_CORRIDOR_CAP_NS = io.github.rwx.RwxUnits.msToNs(
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_CORRIDOR_CAP_MS", "rwx.aiCorridorCapMs", 14, 2, 256));
     private static int rwxAiCorridorTick = -1;
     private static long rwxAiCorridorUsedNs = 0L;
     /** 当前可用额度（可为负 = 欠账，下限 -CAP）。 */

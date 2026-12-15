@@ -1,5 +1,7 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 import com.corrodinggames.rts.R
 import com.corrodinggames.rts.gameFramework.Utility
 import com.corrodinggames.rts.gameFramework.graphics.*
@@ -30,7 +32,7 @@ import java.awt.Font as AwtFont
 
 /** 诊断用：-Drwx.textureFilterStats=true 时每 60000 次贴图绘制打一行 NEAREST/LINEAR 计数。 */
 private object TextureFilterStats {
-    val enabled = System.getProperty("rwx.textureFilterStats", "false") == "true"
+    val enabled = RwxFlags.isOn("RWX_TEXTURE_FILTER_STATS", "rwx.textureFilterStats")
     val nearestCount = java.util.concurrent.atomic.AtomicLong()
     val linearCount = java.util.concurrent.atomic.AtomicLong()
 
@@ -52,7 +54,7 @@ private object TextureFilterStats {
 }
 
 private val textureFilterFollowsPaintDisabled: Boolean =
-    System.getProperty("rwx.textureFilterFollowsPaint", "true") == "false"
+    !RwxFlags.isOnDefault("RWX_TEXTURE_FILTER_FOLLOWS_PAINT", "rwx.textureFilterFollowsPaint", true)
 
 /**
  * RWX：Slick 是否挂的是 VAOGLRenderer（顶点数组批处理）。

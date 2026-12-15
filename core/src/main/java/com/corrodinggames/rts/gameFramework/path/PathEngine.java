@@ -45,18 +45,8 @@ public final class PathEngine {
     public short heightTiles;
     /* JADX INFO: renamed from: x */
     // RWX：寻路时间预算下限（毫秒），由环境变量 RWX_PATH_BUDGET_MS 控制，0 = 不启用
-    static final float RWX_PATH_BUDGET_MS;
-    static {
-        float rwxBudget = 0.0f;
-        try {
-            String rwxEnv = System.getenv("RWX_PATH_BUDGET_MS");
-            if (rwxEnv != null) {
-                rwxBudget = Float.parseFloat(rwxEnv.trim());
-            }
-        } catch (Exception ignored) {
-        }
-        RWX_PATH_BUDGET_MS = rwxBudget;
-    }
+    static final float RWX_PATH_BUDGET_MS = io.github.rwx.probe.RwxFlags.getFloat(
+            "RWX_PATH_BUDGET_MS", "rwx.pathBudgetMs", 0.0f, 0.0f, 600000.0f);
 
     public PathCostMap noneCostMap;
     /* JADX INFO: renamed from: y */

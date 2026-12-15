@@ -132,7 +132,7 @@ public class GameSaver {
         }
         if (!FileHelper.renameFileInternal(fileIsAutosaveEnabled2, fileIsAutosaveEnabled)) {
             GameEngine.log("Failed to rename to final file");
-            // RWX: Windows 上目标被杀软/索引器短暂占用时 renameTo 会失败。
+            // RWX：Windows 上目标被杀软/索引器短暂占用时 renameTo 会失败。
             // 依次尝试：删掉目标再改名 -> 直接拷贝内容（只需读 tmp、写目标）。
             boolean zRenamed = fileIsAutosaveEnabled.exists()
                     && FileHelper.deleteDirectory(fileIsAutosaveEnabled)
@@ -148,7 +148,7 @@ public class GameSaver {
             }
             if (!zRenamed) {
                 if (z) {
-                    // RWX: 自动保存失败绝不能打断游戏循环——IOException 冒泡会让整局退回主菜单（2026-11-16 16:45 事故）
+                    // RWX：自动保存失败绝不能打断游戏循环——IOException 冒泡会让整局退回主菜单（2026-11-16 16:45 事故）
                     FileHelper.deleteDirectory(fileIsAutosaveEnabled2);
                     gameEngine.gameUI.warLogDisplay.logMessage("Auto Save failed", 1000);
                     return;
@@ -167,7 +167,7 @@ public class GameSaver {
         }
     }
 
-    /* RWX: 兜底拷贝（改名被占用时保住存档） */
+    /* RWX：兜底拷贝（改名被占用时保住存档） */
     private static void copyFileTo(File fileFrom, File fileTo) throws IOException {
         InputStream inputStream = new FileInputStream(fileFrom);
         try {

@@ -1,6 +1,7 @@
 package io.github.rwx.probe;
 
 import com.corrodinggames.rts.gameFramework.GameEngine;
+import io.github.rwx.RwxUnits;
 
 /**
  * RWX 全量诊断探针。默认关闭；通过环境变量 RWX_FULL_PROBE=1 或
@@ -76,23 +77,6 @@ public final class RwxFullProbe {
     private RwxFullProbe() {
     }
 
-    private static String trim(String value) {
-        return value == null ? "" : value.trim();
-    }
-
-    private static int parseIntEnv(String name, int fallback, int min, int max) {
-        String value = trim(System.getenv(name));
-        if (value.isEmpty()) {
-            return fallback;
-        }
-        try {
-            int parsed = Integer.parseInt(value);
-            return parsed < min ? min : (parsed > max ? max : parsed);
-        } catch (NumberFormatException ignored) {
-            return fallback;
-        }
-    }
-
     public static boolean enabled() {
         if (!resolved) {
             refresh();
@@ -104,14 +88,10 @@ public final class RwxFullProbe {
         if (resolved) {
             return;
         }
-        String env = System.getenv("RWX_FULL_PROBE");
-        enabled = "1".equals(trim(env)) || RwxFlags.isOn("RWX_FULL_PROBE");
-        intervalFrames = parseIntEnv("RWX_FULL_INTERVAL",
-                RwxFlags.getInt("RWX_FULL_INTERVAL", 60, 1, 3600), 1, 3600);
-        spikeMs = parseIntEnv("RWX_FULL_SPIKE_MS",
-                RwxFlags.getInt("RWX_FULL_SPIKE_MS", 50, 1, 10000), 1, 10000);
-        spikeCooldownMs = parseIntEnv("RWX_FULL_SPIKE_COOLDOWN_MS",
-                RwxFlags.getInt("RWX_FULL_SPIKE_COOLDOWN_MS", 1000, 0, 600000), 0, 600000);
+        enabled = RwxFlags.isOn("RWX_FULL_PROBE", null);
+        intervalFrames = RwxFlags.getInt("RWX_FULL_INTERVAL", null, 60, 1, 3600);
+        spikeMs = RwxFlags.getInt("RWX_FULL_SPIKE_MS", null, 50, 1, 10000);
+        spikeCooldownMs = RwxFlags.getInt("RWX_FULL_SPIKE_COOLDOWN_MS", null, 1000, 0, 600000);
         String flagsPath = RwxFlags.loadedFrom();
         if (enabled) {
             RwxPerf.enableFromFullProbe("RWX_FULL_PROBE");
@@ -285,14 +265,14 @@ public final class RwxFullProbe {
         if (f.renderNs > f.maxRenderNs) f.maxRenderNs = f.renderNs;
         if (f.gapNs > f.maxGapNs) f.maxGapNs = f.gapNs;
 
-        boolean spike = total > (long) spikeMs * 1000000L;
+        boolean spike = total > RwxUnits.msToNs(spikeMs);
         if (spike) {
             f.winSpikes++;
         }
         if (spike || f.exception) {
             // RWX：拖动时可能连续掉帧，尖峰行若每帧同步写盘会反过来放大卡顿。
             // 仍然每帧计数，但日志按冷却间隔输出；异常永远立即写。
-            long cooldownNs = (long) spikeCooldownMs * 1000000L;
+            long cooldownNs = RwxUnits.msToNs(spikeCooldownMs);
             boolean due = f.exception || f.lastSpikeOutNs == 0L
                     || f.endNs - f.lastSpikeOutNs >= cooldownNs;
             if (due) {
@@ -471,7 +451,7 @@ public final class RwxFullProbe {
     }
 
     private static String ms(long ns) {
-        return String.format(java.util.Locale.US, "%.2f", ns / 1000000.0);
+        return RwxUnits.formatMs(ns);
     }
 
     private static long heapMb() {

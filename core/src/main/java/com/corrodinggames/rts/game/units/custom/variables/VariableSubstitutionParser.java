@@ -17,7 +17,7 @@ public class VariableSubstitutionParser {
     static final Pattern b = Pattern.compile("[A-Za-z_][A-Za-z_.0-9]*");
     static ExpressionEvaluator c = new ExpressionEvaluator();
 
-    // RWX: c 是全局 ExpressionEvaluator，c.b() 复制的是同一个 VariableMap 引用；
+    // RWX：c 是全局 ExpressionEvaluator，c.b() 复制的是同一个 VariableMap 引用；
     // 并行解析时一个线程 c.a() 清空全局表、另一个线程正在解析 ${变量}，就会出现
     // "Could not find variable with name: number"。变量替换阶段串行化，开销很小。
     public static synchronized void a(CustomUnitConfig customUnitConfig, IniFile iniFile) throws ConfigParseException {

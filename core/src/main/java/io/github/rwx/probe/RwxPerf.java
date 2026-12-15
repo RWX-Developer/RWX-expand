@@ -1,6 +1,7 @@
 package io.github.rwx.probe;
 
 import com.corrodinggames.rts.gameFramework.GameEngine;
+import io.github.rwx.RwxUnits;
 
 /**
  * RWX 帧剖析器。默认开启；要关用 RWX_PROF=0（环境变量或 rwx-flags.txt）。
@@ -29,10 +30,8 @@ public final class RwxPerf {
         if (st != 0) {
             return st == 1;
         }
-        boolean on = "1".equals(String.valueOf(System.getenv("RWX_PROF")).trim())
-                || "1".equals(String.valueOf(System.getenv("RWX_PROF_VERBOSE")).trim())
-                || RwxFlags.isOn("RWX_PROF")
-                || RwxFlags.isOn("RWX_PROF_VERBOSE");
+        boolean on = RwxFlags.isOn("RWX_PROF", "rwx.prof")
+                || RwxFlags.isOn("RWX_PROF_VERBOSE", "rwx.profVerbose");
         rwxVerboseState = on ? 1 : 2;
         return on;
     }
@@ -156,7 +155,7 @@ public final class RwxPerf {
     // 关掉用 RWX_PROF=0（环境变量或 rwx-flags.txt）。每 600 tick/帧各写一行到 logs\rwx-prof.log，
     // 尖峰帧多一行，量很小；逐事件调试行平时都有条数上限/限流，不会刷屏。
     private static boolean rwxProfDisabledByFlag() {
-        String v = RwxFlags.resolve("RWX_PROF", "RWX_PROF");
+        String v = RwxFlags.resolve("RWX_PROF", "RWX_PROF", "rwx.prof", null);
         if (v == null) {
             return false;
         }
@@ -178,7 +177,7 @@ private static boolean onResolved;
     public static boolean profUnit() {
         int c = profUnitCache;
         if (c < 0) {
-            c = "0".equals(System.getProperty("rwx.profUnit", "1")) ? 0 : 1;
+            c = RwxFlags.isOnDefault("RWX_PROF_UNIT", "rwx.profUnit", true) ? 1 : 0;
             profUnitCache = c;
         }
         return ON && c == 1;
@@ -199,10 +198,10 @@ private static boolean onResolved;
     }
 
     // 逻辑线程
-    private static final long[] acc = new long[SECTIONS];
-    private static final long[] max = new long[SECTIONS];
+    private static final long[] accNs = new long[SECTIONS];
+    private static final long[] maxNs = new long[SECTIONS];
     // RWX：本帧各段耗时（beginFrame 清零），尖峰帧当场写日志用
-    private static final long[] frameAcc = new long[SECTIONS];
+    private static final long[] frameAccNs = new long[SECTIONS];
     private static final long SPIKE_NS = 50_000_000L; // 50ms
 
     // RWX：尖峰归因 —— 本 tick 内触发求值帧数 / 回调访问数（beginFrame 清零）
@@ -214,15 +213,15 @@ private static boolean onResolved;
     private static long evalWin;
     private static long cbWin;
     private static long lockBase;
-    private static long frameStart;
+    private static long frameStartNs;
     private static int frames;
 
     // 渲染线程
-    private static long renderAcc;
-    private static long renderMax;
+    private static long renderAccNs;
+    private static long renderMaxNs;
     private static int renderFrames;
-    private static long renderGapAcc;
-    private static long renderGapMax;
+    private static long renderGapAccNs;
+    private static long renderGapMaxNs;
 
     private static long gcCountLast = -1;
     private static long gcTimeLast = -1;
@@ -252,14 +251,15 @@ private static boolean onResolved;
         }
     }
 
+    /** 开始一帧计时，返回本帧起点（纳秒）。 */
     public static long beginFrame() {
         if (!ON) {
             return 0L;
         }
-        java.util.Arrays.fill(frameAcc, 0L);
+        java.util.Arrays.fill(frameAccNs, 0L);
         trigFramesTick = 0; trigEvalTick = 0; cbVisitsTick = 0;
-        frameStart = System.nanoTime();
-        return frameStart;
+        frameStartNs = System.nanoTime();
+        return frameStartNs;
     }
 
     // RWX：访问次数计数器（RWX_PROF=1 时才自增，关闭时一次布尔判断）。
@@ -300,7 +300,7 @@ private static boolean onResolved;
     // objectId、路径与航点，加上各队资金——正是「两次运行行为是否逐位一致」的判据。
     // 用它做等价性对照，比肉眼看 AI 有没有变笨可靠得多。默认关；开着时每 60 tick
     // 多一次 O(单位数) 遍历，只用于台架。
-    public static final boolean STATE_SUM = "1".equals(System.getProperty("rwx.stateSum", "0"));
+    public static final boolean STATE_SUM = RwxFlags.isOn("RWX_STATE_SUM", "rwx.stateSum");
     private static long sumBase;
 
     public static void stateSum(int tick, com.corrodinggames.rts.gameFramework.network.GameStateChecksum sc) {
@@ -319,48 +319,48 @@ private static boolean onResolved;
                 + " credits=" + sc.teamCreditsChecksum.value);
     }
 
-    /** 纯取时：不动 frameStart，供帧内子段计时用 */
+    /** 纯取时：不动 frameStartNs，供帧内子段计时用；返回纳秒。 */
     public static long now() {
         return ON ? System.nanoTime() : 0L;
     }
 
-    /** 段结束：累计 now-last 到 id，返回 now 作为下一段起点 */
+    /** 段结束：累计 now-last（纳秒）到 id，返回 now 作为下一段起点 */
     public static long mark(int id, long last) {
         if (!ON || last == 0L) {
             return last;
         }
-        long now = System.nanoTime();
-        long d = now - last;
-        acc[id] += d;
-        frameAcc[id] += d;
-        if (d > max[id]) {
-            max[id] = d;
+        long nowNs = System.nanoTime();
+        long deltaNs = nowNs - last;
+        accNs[id] += deltaNs;
+        frameAccNs[id] += deltaNs;
+        if (deltaNs > maxNs[id]) {
+            maxNs[id] = deltaNs;
         }
-        return now;
+        return nowNs;
     }
 
-    /** 帧末调用：TOTAL 从帧起点算，够一个窗口写一行 */
+    /** 帧末调用：TOTAL 从帧起点算（last 为纳秒时间戳），够一个窗口写一行 */
     public static void endFrame(long last, int tick, int objectCount, int gid) {
         if (!ON) {
             return;
         }
-        long now = System.nanoTime();
-        long d = now - last;
-        acc[PATHING] += d;
-        if (d > max[PATHING]) {
-            max[PATHING] = d;
+        long nowNs = System.nanoTime();
+        long deltaNs = nowNs - last;
+        accNs[PATHING] += deltaNs;
+        if (deltaNs > maxNs[PATHING]) {
+            maxNs[PATHING] = deltaNs;
         }
-        long total = now - frameStart;
-        acc[TOTAL] += total;
-        if (total > max[TOTAL]) {
-            max[TOTAL] = total;
+        long totalNs = nowNs - frameStartNs;
+        accNs[TOTAL] += totalNs;
+        if (totalNs > maxNs[TOTAL]) {
+            maxNs[TOTAL] = totalNs;
         }
         // RWX：单帧超 50ms 当场把本帧各段写出来——窗口 max 只说「有尖峰」，这里给「尖峰长什么样」
         // RWX 第十二轮：窗口累计（尖峰行只有尖峰帧才有，稳态窗口也要能看到 cb / lock）
         trigWin += trigFramesTick;
         evalWin += trigEvalTick;
         cbWin += cbVisitsTick;
-        if (total > SPIKE_NS) {
+        if (totalNs > SPIKE_NS) {
             int worst = -1;
             long prevMax = 0;
             StringBuilder ss = new StringBuilder("RWX_SPIKE tick=").append(tick)
@@ -368,16 +368,16 @@ private static boolean onResolved;
                     .append("/lock").append(com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N)
                     .append(" objects=").append(objectCount)
                     .append(" gid=").append(gid)
-                    .append(" total=").append(String.format("%.1f", total / 1000000.0)).append("ms");
+                    .append(" total=").append(String.format("%.1f", RwxUnits.nsToMs(totalNs))).append("ms");
             for (int i = 0; i < SECTIONS; i++) {
                 if (i == TOTAL) {
                     continue;
                 }
-                if (frameAcc[i] >= 500_000L) { // 只写 ≥0.5ms 的段
-                    ss.append(' ').append(NAMES[i]).append('=').append(String.format("%.1f", frameAcc[i] / 1000000.0));
+                if (frameAccNs[i] >= 500_000L) { // 只写 ≥0.5ms 的段
+                    ss.append(' ').append(NAMES[i]).append('=').append(String.format("%.1f", RwxUnits.nsToMs(frameAccNs[i])));
                 }
-                if (frameAcc[i] > prevMax) {
-                    prevMax = frameAcc[i];
+                if (frameAccNs[i] > prevMax) {
+                    prevMax = frameAccNs[i];
                     worst = i;
                 }
             }
@@ -404,15 +404,15 @@ private static boolean onResolved;
         }
         sb.setLength(sb.length() - 1);
         for (int i = 0; i < SECTIONS; i++) {
-            double avg = (acc[i] / 1000000.0) / frames;
-            double mx = max[i] / 1000000.0;
+            double avg = RwxUnits.nsToMs(accNs[i]) / frames;
+            double mx = RwxUnits.nsToMs(maxNs[i]);
             sb.append(' ').append(NAMES[i]).append('=')
                     .append(String.format("%.2f/%.1f", avg, mx)).append("ms");
         }
         sb.append(gcInfo());
         perfOut(sb.toString());
-        java.util.Arrays.fill(acc, 0L);
-        java.util.Arrays.fill(max, 0L);
+        java.util.Arrays.fill(accNs, 0L);
+        java.util.Arrays.fill(maxNs, 0L);
         trigWin = 0L;
         evalWin = 0L;
         cbWin = 0L;
@@ -436,12 +436,12 @@ private static boolean onResolved;
     private static final String[] RD_NAMES = {
             "lock", "collect", "sort", "map", "units", "fx", "ui", "tail",
             "u_sdraw", "u_edraw", "u_layer", "u_adraw"};
-    private static final long[] racc = new long[RD_NAMES.length];
-    private static final long[] rmax = new long[RD_NAMES.length];
-    // RWX_FULL：单帧渲染段耗时（racc/rmax 是 600 帧窗口，尖峰行需要本帧值）
-    private static final long[] renderFrameAcc = new long[RD_NAMES.length];
-    private static long rLast;
-    private static long rPrevBegin;
+    private static final long[] raccNs = new long[RD_NAMES.length];
+    private static final long[] rmaxNs = new long[RD_NAMES.length];
+    // RWX_FULL：单帧渲染段耗时（raccNs/rmaxNs 是 600 帧窗口，尖峰行需要本帧值）
+    private static final long[] renderFrameAccNs = new long[RD_NAMES.length];
+    private static long rLastNs;
+    private static long rPrevBeginNs;
     private static boolean rActive = false;
 
     public static String uMode = "A_base";
@@ -458,45 +458,46 @@ private static boolean onResolved;
             if (wantOn != ON) {
                 ON = wantOn;
                 GameEngine.log("RWX_FLAGS: profiling " + (ON ? "ON" : "OFF") + " from " + flagPath
-                        + " (RWX_PROF=" + RwxFlags.resolve("RWX_PROF", "RWX_PROF") + ")");
+                        + " (RWX_PROF=" + RwxFlags.resolve("RWX_PROF", "RWX_PROF", "rwx.prof", null) + ")");
             }
             onResolved = true;
         }
     }
 
+    /** 开始渲染帧计时，返回起点（纳秒）。 */
     public static long beginRender() {
         refreshOn();
         if (!ON) {
             return 0L;
         }
-        long now = System.nanoTime();
-        if (rPrevBegin != 0L) {
-            long gap = now - rPrevBegin;
-            renderGapAcc += gap;
-            if (gap > renderGapMax) {
-                renderGapMax = gap;
+        long nowNs = System.nanoTime();
+        if (rPrevBeginNs != 0L) {
+            long gapNs = nowNs - rPrevBeginNs;
+            renderGapAccNs += gapNs;
+            if (gapNs > renderGapMaxNs) {
+                renderGapMaxNs = gapNs;
             }
         }
-        rPrevBegin = now;
-        rLast = now;
+        rPrevBeginNs = nowNs;
+        rLastNs = nowNs;
         rActive = true;
-        java.util.Arrays.fill(renderFrameAcc, 0L);
-        return now;
+        java.util.Arrays.fill(renderFrameAccNs, 0L);
+        return nowNs;
     }
 
-    /** 渲染段结束：now-rLast 记到 id，rLast 推到 now */
+    /** 渲染段结束：now-rLastNs（纳秒）记到 id，rLastNs 推到 now */
     public static void rendSection(int id) {
         if (!ON || !rActive) {
             return;
         }
-        long now = System.nanoTime();
-        long d = now - rLast;
-        racc[id] += d;
-        renderFrameAcc[id] += d;
-        if (d > rmax[id]) {
-            rmax[id] = d;
+        long nowNs = System.nanoTime();
+        long deltaNs = nowNs - rLastNs;
+        raccNs[id] += deltaNs;
+        renderFrameAccNs[id] += deltaNs;
+        if (deltaNs > rmaxNs[id]) {
+            rmaxNs[id] = deltaNs;
         }
-        rLast = now;
+        rLastNs = nowNs;
     }
 
     public static void endRender(long last, int tick, int gid) {
@@ -505,10 +506,10 @@ private static boolean onResolved;
         }
         rendSection(RD_TAIL); // 帧尾段：先结算，再关开关
         rActive = false;
-        long d = System.nanoTime() - last;
-        renderAcc += d;
-        if (d > renderMax) {
-            renderMax = d;
+        long deltaNs = System.nanoTime() - last;
+        renderAccNs += deltaNs;
+        if (deltaNs > renderMaxNs) {
+            renderMaxNs = deltaNs;
         }
         renderFrames++;
         if (tick % 600 != 0 || renderFrames == 0) {
@@ -517,22 +518,22 @@ private static boolean onResolved;
         StringBuilder sb = new StringBuilder("RWX_PROF_RENDER tick=" + tick
                 + " frames=" + renderFrames
                 + " gid=" + gid
-                + " draw=" + String.format("%.2f/%.1f", (renderAcc / 1000000.0) / renderFrames, renderMax / 1000000.0) + "ms"
-                + " gap=" + String.format("%.2f/%.1f", (renderGapAcc / 1000000.0) / renderFrames, renderGapMax / 1000000.0) + "ms");
+                + " draw=" + String.format("%.2f/%.1f", RwxUnits.nsToMs(renderAccNs) / renderFrames, RwxUnits.nsToMs(renderMaxNs)) + "ms"
+                + " gap=" + String.format("%.2f/%.1f", RwxUnits.nsToMs(renderGapAccNs) / renderFrames, RwxUnits.nsToMs(renderGapMaxNs)) + "ms");
         for (int i = 0; i < RD_NAMES.length; i++) {
             sb.append(' ').append(RD_NAMES[i]).append('=')
-                    .append(String.format("%.2f/%.1f", (racc[i] / 1000000.0) / renderFrames, rmax[i] / 1000000.0)).append("ms");
-            racc[i] = 0L;
-            rmax[i] = 0L;
+                    .append(String.format("%.2f/%.1f", RwxUnits.nsToMs(raccNs[i]) / renderFrames, RwxUnits.nsToMs(rmaxNs[i]))).append("ms");
+            raccNs[i] = 0L;
+            rmaxNs[i] = 0L;
         }
         Runtime rt = Runtime.getRuntime();
         sb.append(" objs=").append(renderObjects).append(" umode=").append(uMode).append(" heap=").append((rt.totalMemory() - rt.freeMemory()) >> 20).append("MB");
         perfOut(sb.toString());
-        renderAcc = 0L;
-        renderMax = 0L;
+        renderAccNs = 0L;
+        renderMaxNs = 0L;
         renderFrames = 0;
-        renderGapAcc = 0L;
-        renderGapMax = 0L;
+        renderGapAccNs = 0L;
+        renderGapMaxNs = 0L;
     }
 
     // ===== 给 RWX_FULL 探针读取的只读出口（不改任何计数） =====
@@ -541,7 +542,7 @@ private static boolean onResolved;
     }
 
     public static long frameSectionNs(int id) {
-        return ON && id >= 0 && id < SECTIONS ? frameAcc[id] : 0L;
+        return ON && id >= 0 && id < SECTIONS ? frameAccNs[id] : 0L;
     }
 
     public static String sectionName(int id) {
@@ -549,7 +550,7 @@ private static boolean onResolved;
     }
 
     public static long renderFrameSectionNs(int id) {
-        return ON && id >= 0 && id < RD_NAMES.length ? renderFrameAcc[id] : 0L;
+        return ON && id >= 0 && id < RD_NAMES.length ? renderFrameAccNs[id] : 0L;
     }
 
     public static String renderSectionName(int id) {

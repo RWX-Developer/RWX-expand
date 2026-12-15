@@ -11,7 +11,8 @@ import java.io.IOException;
 
 /* Core facade for legacy game callbacks while in-game menus are rendered by the game UI. */
 public class InGameMenuController {
-    private static final boolean DEBUG_SLICK_MENU = "1".equals(System.getenv("RWX_DEBUG_SLICK_MENU"));
+    private static final boolean DEBUG_SLICK_MENU = io.github.rwx.probe.RwxFlags.isOn(
+            "RWX_DEBUG_SLICK_MENU", "rwx.debugSlickMenu");
     private boolean finishing;
     private InGameMenuCallbacks callbacks;
 

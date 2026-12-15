@@ -31,11 +31,7 @@ public final class Utility {
     // 轨迹；不做这件事，「区域缓存 vs 原扫描」的等价性只能靠肉眼看，证不了。
     // 不设属性时行为与原来完全一致（new Random()）。
     private static Random rwxNewRandom() {
-        String s = null;
-        try {
-            s = System.getProperty("rwx.seed");
-        } catch (Throwable ignored) {
-        }
+        String s = io.github.rwx.probe.RwxFlags.getString("RWX_SEED", "rwx.seed", null);
         if (s != null && !s.isEmpty()) {
             try {
                 return new Random(Long.parseLong(s.trim()));

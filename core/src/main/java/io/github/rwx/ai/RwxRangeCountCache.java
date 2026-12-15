@@ -27,20 +27,8 @@ public final class RwxRangeCountCache {
     public static final int TTL_TICKS = rwxTtl();
 
     private static int rwxTtl() {
-        String s = System.getProperty("rwx.trigCountCacheTicks", "8");
-        int v;
-        try {
-            v = Integer.parseInt(s == null ? "8" : s.trim());
-        } catch (NumberFormatException e) {
-            v = 8;
-        }
-        if (v < 1) {
-            v = 1;
-        }
-        if (v > 240) {
-            v = 240;
-        }
-        return v;
+        return io.github.rwx.probe.RwxFlags.getInt(
+                "RWX_TRIG_COUNT_CACHE_TICKS", "rwx.trigCountCacheTicks", 8, 1, 240);
     }
 
     /** 缓存条目上限；长局里单位不断增删，超了直接清空，不做 LRU。 */

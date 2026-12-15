@@ -1,5 +1,7 @@
 package io.github.rwx.app
 
+import io.github.rwx.probe.RwxFlags
+
 import io.github.rwx.geometry.Viewport
 import io.github.rwx.probe.RwxFullProbe
 import io.github.rwx.session.GameSession
@@ -76,6 +78,6 @@ internal class FrameRenderController(
 
     private companion object {
         const val PRESENTATION_REFRESH_FRAMES = 12
-        val PROBE_ENABLED: Boolean = System.getenv("RWX_PROBE_FRAME") != null
+        val PROBE_ENABLED: Boolean = RwxFlags.resolve("RWX_PROBE_FRAME", "RWX_PROBE_FRAME") != null
     }
 }

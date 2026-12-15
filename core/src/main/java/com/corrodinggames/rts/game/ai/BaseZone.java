@@ -392,7 +392,8 @@ public class BaseZone extends AIStrategyNode {
     // 消费循环仍逐字执行原来的整条谓词链，链里含该静态谓词，
     // 因此不变式成立 ⇒ 通过链的元素集合与顺序都不变 ⇒ 行为逐位一致
     // （包括 RNG 消耗次数：RNG 只对通过链前段的元素消耗，前段集合未变）。
-    public static final boolean rwxZoneVerify = "1".equals(System.getProperty("rwx.zoneVerify", "0"));
+    public static final boolean rwxZoneVerify = io.github.rwx.probe.RwxFlags.isOn(
+            "RWX_ZONE_VERIFY", "rwx.zoneVerify");
     public static long RWX_ZB_CHECKS = 0;
     public static long RWX_ZB_MISMATCH = 0;
 
@@ -704,7 +705,7 @@ public class BaseZone extends AIStrategyNode {
         io.github.rwx.probe.RwxFullProbe.out(sb.toString());
     }
 
-    // RWX: RWX_AI_STATS=1 时统计 AI 建筑选择分布（默认零开销）；RWX_AI_LEGACY=1 回退旧 0.05 平权重行为
+    // RWX：RWX_AI_STATS=1 时统计 AI 建筑选择分布（默认零开销）；RWX_AI_LEGACY=1 回退旧 0.05 平权重行为
     static final boolean RWX_AI_STATS = io.github.rwx.probe.RwxFlags.resolve("RWX_AI_STATS", "RWX_AI_STATS") != null;
     static final boolean RWX_AI_LEGACY = io.github.rwx.probe.RwxFlags.resolve("RWX_AI_LEGACY", "RWX_AI_LEGACY") != null;
     /** 海军/水面工厂自带高优先级（RWX_AI_NAVAL_PRIORITY=0 关掉）。 */
@@ -895,7 +896,7 @@ public class BaseZone extends AIStrategyNode {
                     if (customUnitConfig2.disableUse) {
                         f2 = -2.0f;
                     } else if (!RWX_AI_LEGACY && customUnitConfig2.rwAiBuildDefaultsUntouched) {
-                        // RWX: 没写 [ai] 键的模组建筑按原版同角色阶梯打分（原来只有 0.05 平权重，
+                        // RWX：没写 [ai] 键的模组建筑按原版同角色阶梯打分（原来只有 0.05 平权重，
                         // 与原版矿场 0.98/工厂 0.8/炮塔 0.47 差 16~20 倍，AI 永远先挑原版建筑）。
                         if (unitType2.p()) {
                             // 矿场：与 mineFactory 分支同构
@@ -2657,17 +2658,8 @@ public class BaseZone extends AIStrategyNode {
     private static int rwxHarvesterNoBuilder = 0;
 
     private static int rwxReadHarvesterPerBase() {
-        try {
-            String s = System.getenv("RWX_HARVESTER_PER_BASE");
-            if (s != null) {
-                int v = Integer.parseInt(s.trim());
-                if (v >= 0) {
-                    return v;
-                }
-            }
-        } catch (Throwable th) {
-        }
-        return 2;
+        return io.github.rwx.probe.RwxFlags.getInt(
+                "RWX_HARVESTER_PER_BASE", "rwx.harvesterPerBase", 2, 0, 100000);
     }
 
     public boolean tryBuildRecommendedHarvester(UnitType as) {

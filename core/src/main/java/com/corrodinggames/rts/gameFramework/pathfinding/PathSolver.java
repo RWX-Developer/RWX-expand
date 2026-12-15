@@ -43,7 +43,7 @@ public final class PathSolver implements Runnable {
     final PathPoint r = new PathPoint();
     public volatile boolean s = true;
     // RWX：RWX_PATH_STATS=1 时每 100 次不可达汇总一行（走法与 DRAW_STATS 一致，默认零开销）
-    static final boolean PATH_STATS = System.getenv("RWX_PATH_STATS") != null;
+    static final boolean PATH_STATS = io.github.rwx.probe.RwxFlags.resolve("RWX_PATH_STATS", "RWX_PATH_STATS") != null;
     static int unreachableCount = 0;
     static int solvedCount = 0;
     Object x = new Object();
@@ -100,7 +100,7 @@ public final class PathSolver implements Runnable {
     private static boolean rwxUseSolver2() {
         // RWX：默认回到旧求解器。新求解器会绕开 Command 里的走廊预规划（rwxPlanCorridor），
         // 且在大图上单条路径平均扩展 2200 节点，实测把帧拖垮；要实验时显式 -Drwx.pathing=2。
-        String rwxMode = System.getProperty("rwx.pathing", "1");
+        String rwxMode = io.github.rwx.probe.RwxFlags.getString("RWX_PATHING", "rwx.pathing", "1");
         boolean rwxUse2 = !"1".equals(rwxMode == null ? "" : rwxMode.trim());
         if (RWX_MODE_LOGGED.compareAndSet(false, true)) {
             io.github.rwx.probe.RwxPerf.out("RWX_PATH_MODE solver=" + (rwxUse2 ? "2" : "1") + " prop=" + rwxMode);
@@ -375,7 +375,7 @@ public final class PathSolver implements Runnable {
         }
         // RWX：-Drwx.astar=1 时走自研 A*（默认开启，失败自动回退原求解器）。
         // 起点/终点取本次求解用的 s3,s4（起点）与 n9,n10（终点）。
-        if (!"0".equals(System.getProperty("rwx.astar", "1").trim())) {
+        if (!"0".equals(io.github.rwx.probe.RwxFlags.getString("RWX_ASTAR", "rwx.astar", "1"))) {
             LinkedList rwxA = RwxAStar.find(this, s3, s4, n9, n10);
             if (rwxA != null && rwxA.size() >= 1) {
                 return rwxPruneFar(rwxA, n9, n10);
@@ -736,14 +736,8 @@ public final class PathSolver implements Runnable {
         // RWX：路径点距离代价（老师要求）。以「起点 -> 终点」这条直线为基准，
         // 每个航点到这条直线的垂直距离就是它的“偏离代价”：越远代价越大。
         // 超过阈值（默认 3 格，-Drwx.pruneDevTiles 可调）的航点，允许被删除（仍要过逐格可通行校验）。
-        float rwxDevTiles = 3.0f;
-        try {
-            String rwxDevProp = System.getProperty("rwx.pruneDevTiles", "3").trim();
-            if (!rwxDevProp.isEmpty()) { rwxDevTiles = Float.parseFloat(rwxDevProp); }
-        } catch (Throwable rwxDevEx) {
-            rwxDevTiles = 3.0f;
-        }
-        if (rwxDevTiles < 0.0f) { rwxDevTiles = 0.0f; }
+        float rwxDevTiles = io.github.rwx.probe.RwxFlags.getFloat(
+                "RWX_PRUNE_DEV_TILES", "rwx.pruneDevTiles", 3.0f, 0.0f, 100000.0f);
         float rwxDevLimitSq = rwxDevTiles * rwxDevTiles;
         PathPoint rwxFirstPt = (PathPoint) linkedList.get(0);
         float rwxLineDx = endX - rwxFirstPt.tileX;

@@ -159,7 +159,7 @@ public final class RwxFactoryKind {
             // roles 顺序：econ/prod/def/tech/air/naval。用它直接确认递归分类有没有把
             // 生产线链底下的陆军/海军工厂算进对应类别，而不是全堆到 tech。
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FACTORY_CACHE precached=" + cached
-                    + " cost=" + ((System.nanoTime() - rwxStart) / 1000000L) + "ms"
+                    + " cost=" + io.github.rwx.RwxUnits.nsToMsLong(System.nanoTime() - rwxStart) + "ms"
                     + " area=" + java.util.Arrays.toString(area)
                     + " roles=" + java.util.Arrays.toString(roles)
                     + " conv=" + convTotal + " dbuild=" + dbuildTotal

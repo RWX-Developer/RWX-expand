@@ -45,7 +45,8 @@ import java.util.Iterator;
 /* JADX INFO: renamed from: com.corrodinggames.rts.gameFramework.f.a */
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/gameFramework/f/a.class */
 public class GameInterfaceRenderer extends Serializable {
-    private static final boolean DEBUG_SLICK_MENU = "1".equals(System.getenv("RWX_DEBUG_SLICK_MENU"));
+    private static final boolean DEBUG_SLICK_MENU = io.github.rwx.probe.RwxFlags.isOn(
+            "RWX_DEBUG_SLICK_MENU", "rwx.debugSlickMenu");
 
     /* JADX INFO: renamed from: a */
     GameUI gameUI;

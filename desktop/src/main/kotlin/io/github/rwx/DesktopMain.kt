@@ -1,5 +1,7 @@
 package io.github.rwx
 
+import io.github.rwx.probe.RwxFlags
+
 import com.corrodinggames.rts.gameFramework.GameEngine
 import com.corrodinggames.rts.gameFramework.InputController
 import com.corrodinggames.rts.gameFramework.SettingsEngine
@@ -41,7 +43,7 @@ object DesktopMain : KoinComponent {
      */
     private fun makeProcessDpiAware() {
         if (!System.getProperty("os.name", "").contains("Windows", ignoreCase = true)) return
-        if (System.getProperty("rwx.dpiAware", "true") == "false") return
+        if (!RwxFlags.isOnDefault("RWX_DPI_AWARE", "rwx.dpiAware", true)) return
         val linker = Linker.nativeLinker()
         // 1) Win10 1703+：DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
         try {
@@ -92,7 +94,7 @@ object DesktopMain : KoinComponent {
     private fun preferNativePixelScale(): String? {
         if (!System.getProperty("os.name", "").contains("Windows", ignoreCase = true)) return null
         if (System.getProperty("sun.java2d.uiScale") != null) return null
-        if (System.getProperty("rwx.keepSystemScale", "false") == "true") return null
+        if (RwxFlags.isOn("RWX_KEEP_SYSTEM_SCALE", "rwx.keepSystemScale")) return null
         val dpi = try {
             Arena.ofConfined().use { arena ->
                 val user32 = SymbolLookup.libraryLookup("user32", arena)
@@ -133,7 +135,7 @@ object DesktopMain : KoinComponent {
      * 用 VAOGLRenderer 时四边形会攒进顶点数组批量提交，而不是一个四边形一次 glBegin/glEnd。
      */
     private fun installSlickRenderer() {
-        val id = System.getProperty("rwx.slickRenderer", "immediate").trim().lowercase()
+        val id = RwxFlags.getString("RWX_SLICK_RENDERER", "rwx.slickRenderer", "immediate").trim().lowercase()
         if (id != "vao" && id != "vertexarray") return
         org.newdawn.slick.opengl.renderer.Renderer.setRenderer(
             org.newdawn.slick.opengl.renderer.Renderer.VERTEX_ARRAY_RENDERER

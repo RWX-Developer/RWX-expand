@@ -43,13 +43,12 @@ import java.util.TreeMap;
  */
 public final class RwxProbe {
 
-    // RWX: 原默认「只要没写 0 就开」，真机上首 tick 一口气打 920 行单位表，
+    // RWX：原默认「只要没写 0 就开」，真机上首 tick 一口气打 920 行单位表，
     // 每行还同步 flush 到日志文件，进游戏瞬间明显卡顿。改为显式 opt-in：
     // 环境变量 RWX_PROBE=1 或 rwx-flags.txt 写 RWX_PROBE=1 才输出。
-    private static final String RAW = System.getenv("RWX_PROBE");
-    private static final boolean ENABLED = (RAW != null
-            && (RAW.equals("1") || RAW.equalsIgnoreCase("on") || RAW.equalsIgnoreCase("true")))
-            || io.github.rwx.probe.RwxFlags.isOn("RWX_PROBE");
+    private static final String RAW = io.github.rwx.probe.RwxFlags.lookup("RWX_PROBE", "RWX_PROBE", null);
+    private static final boolean ENABLED = RAW != null
+            && (RAW.equals("1") || RAW.equalsIgnoreCase("on") || RAW.equalsIgnoreCase("true"));
     private static final int PERIOD_TICKS = 300;
     private static final int END_CHECK_TICKS = 30;
     private static final int BAR_FIRST_TICK = 90;
@@ -639,7 +638,7 @@ public final class RwxProbe {
     }
 
     private static int readPhaseTicks() {
-        String v = System.getenv("RWX_PROBE_PHASE");
+        String v = io.github.rwx.probe.RwxFlags.resolve("RWX_PROBE_PHASE", "RWX_PROBE_PHASE");
         if (v != null) {
             try {
                 int n = Integer.parseInt(v.trim());
@@ -747,7 +746,8 @@ public final class RwxProbe {
         // 原来缺省写相对路径 "logs"，那是相对 JVM 的 cwd —— 换启动入口（EXE / 快捷方式 /
         // 启动器）cwd 就变，报告可能掉到谁都不知的目录里。数据根由 DesktopPlatform.defaultRoot()
         // 决定（launch.dir 优先，否则 uber jar 所在目录），跟入口无关。
-        String dirName = System.getenv("RWX_PROBE_DIR");
+        String dirName = io.github.rwx.probe.RwxFlags.resolve(
+                "RWX_PROBE_DIR", "RWX_PROBE_DIR", "rwx.probeDir", null);
         if (dirName == null || dirName.isEmpty()) {
             dirName = defaultLogDir();
         }
@@ -801,7 +801,12 @@ public final class RwxProbe {
     // RWX：bar/roster 快照每单位×每动作×8 个反射式查询，是 3000-tick 周期 ~90ms 停顿的元凶
     // （RWX_SPIKE worst=commands 且全部子段 <0.5ms = 成本在探针自己身上）。诊断使命已完成，
     // 默认关闭；环境变量 RWX_BAR=1 再打开。
-    private static final boolean BAR = System.getenv("RWX_BAR") != null && !"0".equals(System.getenv("RWX_BAR").trim());
+    private static final boolean BAR = barEnabled();
+
+    private static boolean barEnabled() {
+        String v = io.github.rwx.probe.RwxFlags.resolve("RWX_BAR", "RWX_BAR", "rwx.bar", null);
+        return v != null && !"0".equals(v);
+    }
 
     private static void barSnapshot(int tick) {
         if (!ENABLED || !BAR) {

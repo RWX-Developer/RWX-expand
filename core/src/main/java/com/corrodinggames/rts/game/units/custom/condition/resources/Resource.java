@@ -68,7 +68,7 @@ public class Resource {
         return this.t;
     }
 
-    // RWX: A/C 是全局资源注册表，并行解析多个 MOD 时会同时 find + add。
+    // RWX：A/C 是全局资源注册表，并行解析多个 MOD 时会同时 find + add。
     public static synchronized void e() {
         Iterator it = A.iterator();
         while (it.hasNext()) {

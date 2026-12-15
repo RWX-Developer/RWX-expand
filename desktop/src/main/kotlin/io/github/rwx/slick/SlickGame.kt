@@ -1,5 +1,7 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 import com.corrodinggames.rts.R
 import com.corrodinggames.rts.game.GameLogic
 import com.corrodinggames.rts.game.map.LayerBufferManager
@@ -83,7 +85,7 @@ object SlickGraphicsBinding {
 
 private const val SLICK_LAYER_REDRAW_BUDGET_MS = 4
 private val SLICK_TARGET_FPS_OVERRIDE: Int? =
-    System.getenv("RWX_SLICK_TARGET_FPS")?.toIntOrNull()?.takeIf { it > 0 }
+    RwxFlags.getInt("RWX_SLICK_TARGET_FPS", "rwx.slickTargetFps", 0, 0, 1000).takeIf { it > 0 }
 
 internal fun shouldDriveSlickGameLoop(
     hasPendingLoad: Boolean,
@@ -202,7 +204,7 @@ class SlickGame(
     private val initialWidth: Int,
     private val initialHeight: Int,
     initialRequest: SlickSessionRequest? = null,
-    private val noFog: Boolean = System.getenv("RWX_SLICK_NO_FOG") == "1",
+    private val noFog: Boolean = RwxFlags.isOn("RWX_SLICK_NO_FOG", "rwx.slickNoFog"),
     private val onTextInputRequest: (SlickGame, SlickTextInputRequest) -> Boolean = { _, _ -> false },
     private val onMapReady: (String) -> Unit = { mapPath ->
         logger.info { "Map($mapPath) is ready" }
@@ -225,7 +227,7 @@ class SlickGame(
             runCatching { screenshotDirectory.absolutePath }.getOrDefault("")
         }
     }
-    private val debugSlickMenuInput = System.getenv("RWX_DEBUG_SLICK_MENU") == "1"
+    private val debugSlickMenuInput = RwxFlags.isOn("RWX_DEBUG_SLICK_MENU", "rwx.debugSlickMenu")
     private val keyStates = BooleanArray(SLICK_KEY_COUNT)
     private var engine: GameEngine? = null
 

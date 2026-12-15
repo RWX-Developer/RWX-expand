@@ -162,7 +162,7 @@ public final class UnitCommand {
         return this.commandType;
     }
 
-    /* RWX: 阵型偏移 —— 只改目标坐标，不动命令类型、队列标记和运输目标 */
+    /* RWX：阵型偏移 —— 只改目标坐标，不动命令类型、队列标记和运输目标 */
     public void rwxSetFormationOffset(float f, float f2) {
         this.targetX = f;
         this.targetY = f2;

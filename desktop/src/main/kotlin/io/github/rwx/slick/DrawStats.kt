@@ -1,12 +1,14 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 /** 临时渲染计数器：quad 数、bind() 调用数、真实 glBindTexture 数。RWX_DRAW_STATS=1 才输出。 */
-val DRAW_STATS_ENABLED = System.getenv("RWX_DRAW_STATS") != null
+val DRAW_STATS_ENABLED = RwxFlags.resolve("RWX_DRAW_STATS", "RWX_DRAW_STATS") != null
 
 /** 贴图上传痕迹：崩在 glTexImage2D 时能看到最后几张的出处与尺寸。RWX_TEX_TRACE=1 开启。 */
 object TexTrace {
-    private val path = System.getenv("RWX_TEX_TRACE_FILE") ?: "D:/Game/_rwx-src/bench/tex_trace.log"
-    private val writer: java.io.BufferedWriter? = if (System.getenv("RWX_TEX_TRACE") != null)
+    private val path = RwxFlags.getString("RWX_TEX_TRACE_FILE", "rwx.texTraceFile", "D:/Game/_rwx-src/bench/tex_trace.log")
+    private val writer: java.io.BufferedWriter? = if (RwxFlags.resolve("RWX_TEX_TRACE", "RWX_TEX_TRACE") != null)
         java.io.BufferedWriter(java.io.FileWriter(path)) else null
 
     @Synchronized

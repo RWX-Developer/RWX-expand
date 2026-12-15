@@ -24,32 +24,11 @@ import java.util.LinkedList;
 public final class RwxAStar {
 
     // RWX：扩展上限改成可调。实验台实测：6000 在合成复杂图上会“明明可达却放弃”。
-    private static final int MAX_EXPAND = rwxMaxExpand();
-
-    private static int rwxMaxExpand() {
-        try {
-            int v = Integer.parseInt(System.getProperty("rwx.astar.maxExpand", "60000").trim());
-            if (v < 1000) { v = 1000; }
-            if (v > 2000000) { v = 2000000; }
-            return v;
-        } catch (Throwable t) {
-            return 60000;
-        }
-    }
+    private static final int MAX_EXPAND = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_ASTAR_MAX_EXPAND", "rwx.astar.maxExpand", 60000, 1000, 2000000);
     // 地形代价换算系数：代价 10 的格子相当于多花 1 步。可用 -Drwx.astar.costScale 调整。
-    private static final float COST_SCALE = rwxCostScale();
-
-    private static float rwxCostScale() {
-        try {
-            String v = System.getProperty("rwx.astar.costScale", "0.1");
-            float f = Float.parseFloat(v.trim());
-            if (f < 0.0f) { f = 0.0f; }
-            if (f > 10.0f) { f = 10.0f; }
-            return f;
-        } catch (Throwable t) {
-            return 0.1f;
-        }
-    }
+    private static final float COST_SCALE = io.github.rwx.probe.RwxFlags.getFloat(
+            "RWX_ASTAR_COST_SCALE", "rwx.astar.costScale", 0.1f, 0.0f, 10.0f);
 
     // RWX：首次调用/首次失败各打一行，方便确认 A* 真的在跑（各只打一次，不刷屏）。
     private static boolean rwxLoggedOk = false;

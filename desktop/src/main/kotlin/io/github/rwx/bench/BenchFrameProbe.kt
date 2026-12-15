@@ -1,11 +1,13 @@
 package io.github.rwx.bench
 
+import io.github.rwx.probe.RwxFlags
+
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
 
 class BenchFrameProbe(
-    csvPath: String? = System.getProperty("benchmark.frames.path") ?: System.getenv("RWX_BENCH_CSV")
+    csvPath: String? = RwxFlags.getString("RWX_BENCH_CSV", "benchmark.frames.path", null)
 ) {
     val isEnabled: Boolean = !csvPath.isNullOrBlank()
 

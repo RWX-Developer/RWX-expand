@@ -1,5 +1,7 @@
 package io.github.rwx
 
+import io.github.rwx.probe.RwxFlags
+
 import androidx.compose.ui.awt.ComposePanel
 import io.github.rwx.slick.SlickUiFrame
 import java.awt.AlphaComposite
@@ -120,7 +122,7 @@ internal class ComposeTexturePanel(private val panel: ComposePanel) : JPanel(Bor
     }
 
     private companion object {
-        val PROBE_ENABLED: Boolean = System.getenv("RWX_PROBE_FRAME") != null
+        val PROBE_ENABLED: Boolean = RwxFlags.resolve("RWX_PROBE_FRAME", "RWX_PROBE_FRAME") != null
     }
 
     private var dispatchingInput = false

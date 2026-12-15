@@ -626,7 +626,7 @@ public class GameLogic extends GameEngine {
         resetGame(z2);
         PlayerTeam.syncAllTeamUnitCaps();
         this.isGameRecording = false;
-        // RWX: 桌面端跳过这次全量 GC。243 MB 的 MOD 贴图堆上，一次 full GC 就是几百毫秒到
+        // RWX：桌面端跳过这次全量 GC。243 MB 的 MOD 贴图堆上，一次 full GC 就是几百毫秒到
         // 一秒的纯停顿，正好落在「点进地图」那一刻。Android 保留原行为。
         if (GameEngine.isAndroidPlatform()) {
             System.gc();
@@ -959,7 +959,7 @@ public class GameLogic extends GameEngine {
                 this.settingsEngine.hasPlayedGameOrSeenHelp = true;
                 this.settingsEngine.save();
             }
-            // RWX: 开局连调 5 次 full GC，桌面上每次都是几百毫秒的硬停顿，合起来就是
+            // RWX：开局连调 5 次 full GC，桌面上每次都是几百毫秒的硬停顿，合起来就是
             // 「进地图后卡一大截」的主因。Android 上这是低内存设备的回收手段，保留。
             if (GameEngine.isAndroidPlatform()) {
                 for (int i12 = 0; i12 < 5; i12++) {
@@ -1489,8 +1489,9 @@ public class GameLogic extends GameEngine {
     /** RWX：全局对象列表在更新途中被压缩的次数（应为 0；非 0 说明有直接 remove 的旁路） */
     public static long RWX_OBJECT_NULL_TAIL = 0;
 
-    /** RWX：整轮扫描分批错频总开关。-Drwx.phaseSplit=1 开启，默认关闭。 */
-    static final boolean RWX_PHASE_SPLIT = !"0".equals(rwxPropTrimmed("rwx.phaseSplit", "1"));
+    /** RWX：整轮扫描分批错频总开关。-Drwx.phaseSplit=1 开启（RWX_PHASE_SPLIT=1 同效）。 */
+    static final boolean RWX_PHASE_SPLIT = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_PHASE_SPLIT", "rwx.phaseSplit", true);
 
     /**
      * RWX：单位对象更新「隔帧 + 补偿」。-Drwx.unitStride=N（默认 1＝每个单位每帧都更新）。
@@ -1500,33 +1501,16 @@ public class GameLogic extends GameEngine {
      * 好处是每帧要跑的单位从 10000 降到 10000/N；代价是移动观感可能有一点顿,而且这是
      * 会改变模拟结果的开关（确定性仍在：只看 tick，不随机）。
      */
-    static final int RWX_UNIT_STRIDE = rwxPropInt("rwx.unitStride", 1);
-    static final int RWX_SPATIAL_STRIDE = rwxPropInt("rwx.spatialStride", 2);
-    static final int RWX_COLLISION_STRIDE = rwxPropInt("rwx.collisionStride", 2);
-    static final int RWX_CUSTOM_STRIDE = rwxPropInt("rwx.customStride", 2);
+    static final int RWX_UNIT_STRIDE = rwxPropInt("RWX_UNIT_STRIDE", "rwx.unitStride", 1);
+    static final int RWX_SPATIAL_STRIDE = rwxPropInt("RWX_SPATIAL_STRIDE", "rwx.spatialStride", 2);
+    static final int RWX_COLLISION_STRIDE = rwxPropInt("RWX_COLLISION_STRIDE", "rwx.collisionStride", 2);
+    static final int RWX_CUSTOM_STRIDE = rwxPropInt("RWX_CUSTOM_STRIDE", "rwx.customStride", 2);
 
     /** RWX：单位 LOD 分档命中数（每 600 tick 输出一次），用来验证降频到底覆盖了多少单位。 */
     private static int rwxLodHot, rwxLodWarm, rwxLodCold;
 
-    private static String rwxPropTrimmed(String rwxKey, String rwxDef) {
-        String rwxVal = System.getProperty(rwxKey, rwxDef);
-        return rwxVal == null ? rwxDef : rwxVal.trim();
-    }
-
-    private static int rwxPropInt(String rwxKey, int rwxDef) {
-        int rwxVal = rwxDef;
-        try {
-            rwxVal = Integer.parseInt(rwxPropTrimmed(rwxKey, Integer.toString(rwxDef)));
-        } catch (NumberFormatException rwxErr) {
-            rwxVal = rwxDef;
-        }
-        if (rwxVal < 1) {
-            rwxVal = 1;
-        }
-        if (rwxVal > 16) {
-            rwxVal = 16;
-        }
-        return rwxVal;
+    private static int rwxPropInt(String rwxFlagKey, String rwxPropKey, int rwxDef) {
+        return io.github.rwx.probe.RwxFlags.getInt(rwxFlagKey, rwxPropKey, rwxDef, 1, 16);
     }
 
     public void update(float deltaSpeed) throws IOException {
@@ -1619,18 +1603,18 @@ public class GameLogic extends GameEngine {
                             rwxLodCold++;
                         }
                         if (!rwxOu.rwxLodDue(this.currentTick, rwxStride)) {
-                            rwxOu.rwxLodAccum += f;
+                            rwxOu.rwxLodAccumDelta += f;
                             continue;
                         }
-                        float rwxDelta = f + rwxOu.rwxLodAccum;
-                        rwxOu.rwxLodAccum = 0.0f;
+                        float rwxDelta = f + rwxOu.rwxLodAccumDelta;
+                        rwxOu.rwxLodAccumDelta = 0.0f;
                         gameObject.update(rwxDelta);
                     } else {
                         rwxLodHot++;
                         // 由冷转热：丢弃累积量。冷档单位速度恒为 0，累积的是「静止时长」，
                         // 补进去会让它刚接到命令时瞬移一小段，观感更差。
-                        if (rwxOu.rwxLodAccum != 0.0f) {
-                            rwxOu.rwxLodAccum = 0.0f;
+                        if (rwxOu.rwxLodAccumDelta != 0.0f) {
+                            rwxOu.rwxLodAccumDelta = 0.0f;
                         }
                         gameObject.update(f);
                     }

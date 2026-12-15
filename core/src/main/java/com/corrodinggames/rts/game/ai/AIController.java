@@ -252,8 +252,9 @@ public final class AIController extends PlayerTeam {
      */
     private boolean rwxAiPhaseShifted;
 
-    /** RWX：AI 周期相位错开开关，-Drwx.aiPhase=0 关闭（回到所有 AI 同帧爆发）。 */
-    static final boolean RWX_AI_PHASE = !"0".equals(System.getProperty("rwx.aiPhase", "1"));
+    /** RWX：AI 周期相位错开开关，-Drwx.aiPhase=0（或 RWX_AI_PHASE=0）关闭（回到所有 AI 同帧爆发）。 */
+    static final boolean RWX_AI_PHASE = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_AI_PHASE", "rwx.aiPhase", true);
 
     /* JADX INFO: renamed from: bH */
     ArrayList unitsToProcess;

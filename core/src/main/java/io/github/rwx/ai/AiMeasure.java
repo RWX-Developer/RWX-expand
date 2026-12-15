@@ -1,32 +1,24 @@
 package io.github.rwx.ai;
 
+import io.github.rwx.RwxUnits;
+
 /**
- * RWX AI 的统一度量衡（"语言上的度量衡"）。
+ * RWX AI 的统一度量衡（兼容门面）。
  *
- * <p>AI 决策散落在 BaseZone / AIController / AIStrategyNode 里，历史上同一类量用了多套口径：
- * 时间有自增分数、帧、tick、毫秒；距离有像素、格、地图比例；权重有倍数、百分比、罚分、概率。
- * 这个类把这些口径收口成唯一的规范单位，节点之间只用它交换数据：
- * <ul>
- *   <li><b>时间</b>：规范单位 = 毫秒（{@code GameEngine.gameTimeMillis}，每 tick +16.67ms）。
- *       计算间隔一律用毫秒，不用"某某分数 &gt; 50"这种掉帧就漂移的隐式帧计数。</li>
- *   <li><b>距离</b>：规范单位 = 格（tile）。像素只在调用引擎 API 的边界换算，
- *       格边长取自 {@code TileMap.tileWorldSizeX/Y}（默认 20，可被地图覆盖到 60）。</li>
- *   <li><b>权重 / 概率</b>：规范单位 = 0..1 的 {@code double}。配置仍用整数百分比（0..100）便于人读，
- *       但在进入计算前一律 {@link #pct(double)} 转成 0..1，杜绝"倍数和百分比混乘"。</li>
- *   <li><b>资源</b>：统一走 {@code com.corrodinggames.rts.game.ai.AiEconomy} 的加权预算与逐资源硬门槛，
- *       本类不再重复实现，只在 {@link #clamp01} 一侧提供数值收口。</li>
- * </ul>
+ * <p>规范实现已上移到全仓公共层 {@link RwxUnits}：时间规范单位 = 毫秒（游戏时钟
+ * {@code GameEngine.gameTimeMillis}，每 tick +16.67ms）、距离规范单位 = 格（默认 20px，可被地图覆盖到 60）、
+ * 权重/概率规范单位 = 0..1 系数、资源复用 {@code AiEconomy} 加权向量。
  *
- * <p>所有换算都是纯函数，不读游戏上下文，便于单元测试；需要当前时间/格尺寸的入口单独放在
- * {@link #nowMs(GameClock)} / 显式传参，避免在纯逻辑里埋全局依赖。
+ * <p>本类只保留原有方法签名并全部委托给 {@link RwxUnits}，避免已有调用方与单测失效；
+ * <b>新代码请直接使用 {@link RwxUnits}</b>。所有换算仍是纯函数，不读游戏上下文。
  */
 public final class AiMeasure {
 
     /** 每 tick 的毫秒数（引擎固定 60fps 逻辑步长）。 */
-    public static final float MS_PER_TICK = 1000.0f / 60.0f;
+    public static final float MS_PER_TICK = (float) RwxUnits.MS_PER_TICK;
 
     /** 默认格边长（像素）。仅在没有 TileMap 时兜底，真值取 TileMap.tileWorldSizeX/Y。 */
-    public static final float DEFAULT_TILE_PX = 20.0f;
+    public static final float DEFAULT_TILE_PX = RwxUnits.DEFAULT_TILE_PX;
 
     private AiMeasure() {
     }
@@ -34,108 +26,82 @@ public final class AiMeasure {
     /* ---------------- 时间：规范单位 = 毫秒 ---------------- */
 
     /** 时钟抽象，便于测试注入。 */
-    public interface GameClock {
-        long nowMs();
+    public interface GameClock extends RwxUnits.GameClock {
     }
 
     /** 从时钟取当前毫秒。 */
     public static long nowMs(GameClock clock) {
-        return clock == null ? 0L : clock.nowMs();
+        return RwxUnits.nowMs(clock);
     }
 
-    /** 自 {@code sinceMs} 起是否已经过了 {@code intervalMs}。游戏时间单调递增，故直接相减。 */
+    /** 自 {@code sinceMs} 起是否已经过了 {@code intervalMs}。 */
     public static boolean elapsed(long nowMs, long sinceMs, long intervalMs) {
-        if (intervalMs <= 0L) {
-            return true;
-        }
-        return nowMs - sinceMs >= intervalMs;
+        return RwxUnits.elapsed(nowMs, sinceMs, intervalMs);
     }
 
     /** tick 数换算成毫秒（用于把旧代码的帧阈值迁到毫秒口径）。 */
     public static long ticksToMs(long ticks) {
-        if (ticks <= 0L) {
-            return 0L;
-        }
-        return Math.round(ticks * (double) MS_PER_TICK);
+        return RwxUnits.ticksToMs(ticks);
     }
 
     /** 毫秒换算成 tick 数，只用于日志对照，不作为调度依据。 */
     public static long msToTicks(long ms) {
-        if (ms <= 0L) {
-            return 0L;
-        }
-        return Math.round(ms / (double) MS_PER_TICK);
+        return RwxUnits.msToTicks(ms);
     }
 
     /* ---------------- 距离：规范单位 = 格 ---------------- */
 
     /** 像素 → 格。 */
     public static float pxToTiles(float px, float tilePx) {
-        float t = tilePx > 0.0f ? tilePx : DEFAULT_TILE_PX;
-        return px / t;
+        return RwxUnits.pxToTiles(px, tilePx);
     }
 
     /** 格 → 像素。 */
     public static float tilesToPx(float tiles, float tilePx) {
-        float t = tilePx > 0.0f ? tilePx : DEFAULT_TILE_PX;
-        return tiles * t;
+        return RwxUnits.tilesToPx(tiles, tilePx);
     }
 
-    /** 两点距离（格），tilePx 取 X/Y 的均值以兼容非正方格地图的粗略判据。 */
+    /** 两点距离（格）。 */
     public static float distanceTiles(float x1, float y1, float x2, float y2,
-                                       float tilePxX, float tilePxY) {
-        float tx = tilePxX > 0.0f ? tilePxX : DEFAULT_TILE_PX;
-        float ty = tilePxY > 0.0f ? tilePxY : DEFAULT_TILE_PX;
-        float dxTiles = (x2 - x1) / tx;
-        float dyTiles = (y2 - y1) / ty;
-        return (float) Math.sqrt(dxTiles * dxTiles + dyTiles * dyTiles);
+                                      float tilePxX, float tilePxY) {
+        return RwxUnits.distanceTiles(x1, y1, x2, y2, tilePxX, tilePxY);
     }
 
     /** 目标是否在指定格数内（像素坐标输入）。 */
     public static boolean withinTiles(float x1, float y1, float x2, float y2,
-                                       float radiusTiles, float tilePxX, float tilePxY) {
-        if (radiusTiles < 0.0f) {
-            return false;
-        }
-        return distanceTiles(x1, y1, x2, y2, tilePxX, tilePxY) <= radiusTiles;
+                                      float radiusTiles, float tilePxX, float tilePxY) {
+        return RwxUnits.withinTiles(x1, y1, x2, y2, radiusTiles, tilePxX, tilePxY);
     }
 
     /* ---------------- 权重 / 概率：规范单位 = 0..1 ---------------- */
 
-    /** 百分比整数 → 0..1 系数。配置用 0..100，进入计算前统一过这一道。 */
+    /** 百分比整数 → 0..1 系数。 */
     public static double pct(double percent) {
-        return clamp01(percent / 100.0);
+        return RwxUnits.pct(percent);
     }
 
     /** 0..1 系数 → 百分比，仅用于日志展示。 */
     public static double toPct(double factor) {
-        return clamp01(factor) * 100.0;
+        return RwxUnits.toPct(factor);
     }
 
-    /** 夹紧到 [0,1]。所有权重出口都过这里，避免负数或大于 1 的系数流进概率判断。 */
+    /** 夹紧到 [0,1]。 */
     public static double clamp01(double v) {
-        if (v < 0.0) {
-            return 0.0;
-        }
-        if (v > 1.0) {
-            return 1.0;
-        }
-        return v;
+        return RwxUnits.clamp01(v);
     }
 
-    /** 按系数降权：{@code value * factor}，factor 已按 0..1 收口。 */
+    /** 按系数降权：{@code value * factor}。 */
     public static float scale(float value, double factor) {
-        return (float) (value * clamp01(factor));
+        return RwxUnits.scale(value, factor);
     }
 
-    /** 百分比降权：等价于 {@code value * pct(percentPct)}。替换散落的 1-pct/100 写法。 */
+    /** 百分比降权：等价于 {@code value * pct(percentPct)}。 */
     public static float scaleByPct(float value, double percentPct) {
-        return scale(value, pct(percentPct));
+        return RwxUnits.scaleByPct(value, percentPct);
     }
 
     /** 线性插值，t 夹紧到 0..1。 */
     public static double lerp(double a, double b, double t) {
-        double u = clamp01(t);
-        return a + (b - a) * u;
+        return RwxUnits.lerp(a, b, t);
     }
 }

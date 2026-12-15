@@ -3,7 +3,8 @@ package io.github.rwx.pathing;
 /**
  * RWX：单位路线巡检的运行时配置。
  *
- * <p>全部由系统属性 / 环境变量控制，缺省即启用（可在不重新编译的前提下关掉做 A/B）：
+ * <p>全部经 {@code RwxFlags} 统一读取（系统属性 -D → 环境变量 → rwx-flags.txt），
+ * 缺省即启用（可在不重新编译的前提下关掉做 A/B）：
  *
  * <p><table>
  *   <tr><th>系统属性</th><th>环境变量</th><th>缺省</th><th>含义</th></tr>
@@ -41,7 +42,7 @@ public final class RwxRouteTuning {
     public static final int MIGRATE_TRIES;
 
     /** 迁移搜索的最大半径（格）。 */
-    public static final int MIGRATE_MAX_RADIUS;
+    public static final int MIGRATE_MAX_RADIUS_TILES;
 
     /** 同一指令内自动重算的次数上限。 */
     public static final int REPATH_MAX_PER_ORDER;
@@ -66,44 +67,14 @@ public final class RwxRouteTuning {
         MIGRATE_ENDPOINT = intValue("rwx.routeMigrate", "RWX_ROUTE_MIGRATE", 1, 0, 1) != 0;
         MIGRATE_ATTACK = intValue("rwx.routeMigrateAttack", "RWX_ROUTE_MIGRATE_ATTACK", 1, 0, 1) != 0;
         MIGRATE_TRIES = intValue("rwx.routeMigrateTries", "RWX_ROUTE_MIGRATE_TRIES", 3, 0, 16);
-        MIGRATE_MAX_RADIUS = intValue("rwx.routeMigrateRadius", "RWX_ROUTE_MIGRATE_RADIUS", 24, 1, 96);
+        MIGRATE_MAX_RADIUS_TILES = intValue("rwx.routeMigrateRadius", "RWX_ROUTE_MIGRATE_RADIUS", 24, 1, 96);
         REPATH_MAX_PER_ORDER = intValue("rwx.routeRepathMax", "RWX_ROUTE_REPATH_MAX", 6, 0, 64);
         LOG_LIMIT = intValue("rwx.routeLog", "RWX_ROUTE_LOG", 120, 0, 100000);
         ENDPOINT_CHECK_TICKS = intValue("rwx.endpointEvery", "RWX_ENDPOINT_EVERY", 8, 1, 120);
     }
 
     private static int intValue(String property, String env, int fallback, int min, int max) {
-        int value = fallback;
-        String fromProp = System.getProperty(property);
-        if (fromProp != null && !fromProp.trim().isEmpty()) {
-            value = parseInt(fromProp, value);
-        } else {
-            String fromEnv = System.getenv(env);
-            if (fromEnv != null && !fromEnv.trim().isEmpty()) {
-                value = parseInt(fromEnv, value);
-            } else {
-                // 安卓端设不了环境变量：补一个 flags 文件入口（Key 与环境变量同名）
-                String fromFlag = io.github.rwx.probe.RwxFlags.get(env);
-                if (fromFlag != null && !fromFlag.trim().isEmpty()) {
-                    value = parseInt(fromFlag, value);
-                }
-            }
-        }
-        if (value < min) {
-            value = min;
-        }
-        if (value > max) {
-            value = max;
-        }
-        return value;
-    }
-
-    private static int parseInt(String text, int fallback) {
-        try {
-            return Integer.parseInt(text.trim());
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
+        return io.github.rwx.probe.RwxFlags.getInt(env, property, fallback, min, max);
     }
 
     private RwxRouteTuning() {

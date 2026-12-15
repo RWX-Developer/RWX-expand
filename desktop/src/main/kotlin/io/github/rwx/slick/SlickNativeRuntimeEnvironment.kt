@@ -1,5 +1,7 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -24,7 +26,7 @@ internal object SlickNativeRuntimeEnvironment {
     }
 
     private fun configuredNativesDir(): String? =
-        (System.getProperty("rwx.slick.nativesDir") ?: System.getenv("RWX_SLICK_NATIVES_DIR"))
+        RwxFlags.getString("RWX_SLICK_NATIVES_DIR", "rwx.slick.nativesDir", null)
             ?.trim()
             ?.takeIf { it.isNotBlank() }
 

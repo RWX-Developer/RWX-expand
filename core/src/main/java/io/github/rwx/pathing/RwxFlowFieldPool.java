@@ -1,6 +1,7 @@
 package io.github.rwx.pathing;
 
 import com.corrodinggames.rts.game.units.UnitMovementType;
+import io.github.rwx.RwxUnits;
 import com.corrodinggames.rts.gameFramework.pathfinding.FlowField;
 
 import java.util.HashMap;
@@ -21,25 +22,26 @@ import java.util.Map;
  *
  * <h3>为什么 key 要量化</h3>
  * 框选移动时每个单位的目标格都不同（队形展开），精确 key 命中率为 0。
- * 所以按 {@link #QUANT} 格把目标格量化成「簇」，同簇共享一个场。
+ * 所以按 {@link #QUANT_TILES} 格把目标格量化成「簇」，同簇共享一个场。
  * 场的终点取<b>簇内第一个请求者的真实目标格</b>，后续共享者的方向偏差不超过一个簇。
  * 单位走到终点附近时场方向归零，{@code FlowFieldPathPositionProvider} 返回 null，
  * 上层（{@code OrderableUnit}）本来就把 null 当「本帧没有下一个航点」处理，
  * 会走既有的重算/到达判定，不需要额外改动。
  *
  * <h3>预算</h3>
- * 建场是固定成本（全图 Dijkstra）。{@link #BUILD_BUDGET} 限制单个 tick 最多建几个场，
+ * 建场是固定成本（全图 Dijkstra）。{@link #BUILD_BUDGET_PER_TICK} 限制单个 tick 最多建几个场，
  * 超预算的请求由 {@code PathSolver} 回退到 A*（短路径反而更便宜），不会阻塞主线程。
  *
- * <p>全部由系统属性控制，默认关闭，行为与改动前完全一致：
+ * <p>全部经 {@code RwxFlags} 统一读取（-D 系统属性 → 环境变量 → rwx-flags.txt），
+ * 默认关闭，行为与改动前完全一致：
  * <table>
- *   <tr><th>系统属性</th><th>缺省</th><th>含义</th></tr>
- *   <tr><td>rwx.flowField</td><td>0</td><td>1 = 启用流场共享池</td></tr>
- *   <tr><td>rwx.flowQuant</td><td>8</td><td>目标格量化粒度（格）</td></tr>
- *   <tr><td>rwx.flowMax</td><td>8</td><td>池内最多保留几个场（LRU 淘汰）</td></tr>
- *   <tr><td>rwx.flowTtl</td><td>240</td><td>多少 tick 未被使用即淘汰</td></tr>
- *   <tr><td>rwx.flowBuilds</td><td>1</td><td>单 tick 最多新建几个场</td></tr>
- *   <tr><td>rwx.flowMinTiles</td><td>20</td><td>短于此距离（格）不走流场，仍用 A*</td></tr>
+ *   <tr><th>系统属性</th><th>环境变量 / flags 键</th><th>缺省</th><th>含义</th></tr>
+ *   <tr><td>rwx.flowField</td><td>RWX_FLOW_FIELD</td><td>0</td><td>1 = 启用流场共享池</td></tr>
+ *   <tr><td>rwx.flowQuant</td><td>RWX_FLOW_QUANT</td><td>8</td><td>目标格量化粒度（格）</td></tr>
+ *   <tr><td>rwx.flowMax</td><td>RWX_FLOW_MAX</td><td>8</td><td>池内最多保留几个场（LRU 淘汰）</td></tr>
+ *   <tr><td>rwx.flowTtl</td><td>RWX_FLOW_TTL</td><td>240</td><td>多少 tick 未被使用即淘汰</td></tr>
+ *   <tr><td>rwx.flowBuilds</td><td>RWX_FLOW_BUILDS</td><td>1</td><td>单 tick 最多新建几个场</td></tr>
+ *   <tr><td>rwx.flowMinTiles</td><td>RWX_FLOW_MIN_TILES</td><td>20</td><td>短于此距离（格）不走流场，仍用 A*</td></tr>
  * </table>
  */
 public final class RwxFlowFieldPool {
@@ -48,7 +50,7 @@ public final class RwxFlowFieldPool {
     public static final boolean ENABLED;
 
     /** 目标格量化粒度（格）。同簇共享一个场。 */
-    public static final int QUANT;
+    public static final int QUANT_TILES;
 
     /** 池容量（LRU）。每个场约 2×宽×高 字节，350×350 图约 245 KB。 */
     public static final int MAX_FIELDS;
@@ -57,7 +59,7 @@ public final class RwxFlowFieldPool {
     public static final int TTL_TICKS;
 
     /** 单 tick 最多新建几个场。 */
-    public static final int BUILD_BUDGET;
+    public static final int BUILD_BUDGET_PER_TICK;
 
     /** 短于此距离（格）的请求不走流场。 */
     public static final int MIN_DIST_TILES;
@@ -74,48 +76,22 @@ public final class RwxFlowFieldPool {
 
     static {
         ENABLED = intValue("rwx.flowField", "RWX_FLOW_FIELD", 0, 0, 1) != 0;
-        QUANT = intValue("rwx.flowQuant", "RWX_FLOW_QUANT", 8, 1, 64);
+        QUANT_TILES = intValue("rwx.flowQuant", "RWX_FLOW_QUANT", 8, 1, 64);
         MAX_FIELDS = intValue("rwx.flowMax", "RWX_FLOW_MAX", 8, 1, 64);
         TTL_TICKS = intValue("rwx.flowTtl", "RWX_FLOW_TTL", 240, 10, 100000);
-        BUILD_BUDGET = intValue("rwx.flowBuilds", "RWX_FLOW_BUILDS", 1, 1, 64);
+        BUILD_BUDGET_PER_TICK = intValue("rwx.flowBuilds", "RWX_FLOW_BUILDS", 1, 1, 64);
         MIN_DIST_TILES = intValue("rwx.flowMinTiles", "RWX_FLOW_MIN_TILES", 20, 0, 4096);
     }
 
-    /**
-     * 三级取值：系统属性 → 环境变量 → {@code rwx-flags.txt}。
-     *
-     * <p>桌面端用 {@code -Drwx.flowField=1}；安卓端设不了 JVM 参数，
-     * 在游戏数据根目录的 {@code rwx-flags.txt} 里写 {@code RWX_FLOW_FIELD=1} 即可。
-     * 这与 {@code RwxRouteTuning} 的口径一致。
-     */
+    /** 三级取值：系统属性 → 环境变量 → {@code rwx-flags.txt}，统一委托 RwxFlags。 */
     private static int intValue(String property, String env, int fallback, int min, int max) {
-        int value = fallback;
-        String text = System.getProperty(property);
-        if (text == null || text.trim().isEmpty()) {
-            text = System.getenv(env);
-        }
-        if (text == null || text.trim().isEmpty()) {
-            // 兜底读取：早期类加载时存储根目录可能还没准备好，RwxFlags 抛异常不能连累本类初始化
+        try {
+            return io.github.rwx.probe.RwxFlags.getInt(env, property, fallback, min, max);
+        } catch (Throwable ignored) {
+            // 早期类加载时存储根目录可能还没准备好：不能连累本类初始化
             // （本类初始化失败会让 OrderableUnit.L 抛 ExceptionInInitializerError，整个游戏起不来）。
-            try {
-                text = io.github.rwx.probe.RwxFlags.get(env);
-            } catch (Throwable ignored) {
-                text = null;
-            }
+            return fallback;
         }
-        if (text != null && !text.trim().isEmpty()) {
-            try {
-                value = Integer.parseInt(text.trim());
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        if (value < min) {
-            value = min;
-        }
-        if (value > max) {
-            value = max;
-        }
-        return value;
     }
 
     private static final class Entry {
@@ -130,8 +106,8 @@ public final class RwxFlowFieldPool {
 
     /** 目标格 → 量化后的 key（含移动类型，避免陆/水/空互相串场）。 */
     public static long key(UnitMovementType type, int tileX, int tileY) {
-        int qx = Math.floorDiv(tileX, QUANT) & 0x1FFFFF;
-        int qy = Math.floorDiv(tileY, QUANT) & 0x1FFFFF;
+        int qx = Math.floorDiv(tileX, QUANT_TILES) & 0x1FFFFF;
+        int qy = Math.floorDiv(tileY, QUANT_TILES) & 0x1FFFFF;
         return ((long) (type == null ? 0 : type.ordinal()) << 42) | ((long) qx << 21) | (long) qy;
     }
 
@@ -189,7 +165,7 @@ public final class RwxFlowFieldPool {
                 buildTick = tick;
                 buildCount = 0;
             }
-            if (buildCount >= BUILD_BUDGET) {
+            if (buildCount >= BUILD_BUDGET_PER_TICK) {
                 return false;
             }
             buildCount++;
@@ -202,7 +178,7 @@ public final class RwxFlowFieldPool {
         if (!ENABLED) {
             return;
         }
-        if (tick % 60 != 0) {
+        if (tick % RwxUnits.TICKS_PER_SECOND != 0) {
             return;
         }
         synchronized (LOCK) {
@@ -250,7 +226,7 @@ public final class RwxFlowFieldPool {
         }
         int pct = total == 0 ? 0 : (int) (hit * 100 / total);
         return "flow hit=" + hit + " miss=" + miss + " rate=" + pct + "% built=" + built
-                + " evicted=" + evicted + " size=" + size + " q=" + QUANT;
+                + " evicted=" + evicted + " size=" + size + " q=" + QUANT_TILES;
     }
 
     public static void resetStats() {

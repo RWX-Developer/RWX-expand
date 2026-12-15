@@ -1,5 +1,7 @@
 package io.github.rwx
 
+import io.github.rwx.probe.RwxFlags
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -174,7 +176,7 @@ class SwingAppHost private constructor(
             return
         }
         val state = uiState
-        if (System.getenv("RWX_PROBE_FRAME") != null) {
+        if (RwxFlags.resolve("RWX_PROBE_FRAME", "RWX_PROBE_FRAME") != null) {
             println("RWX_VIS updateVisibility screen=" + state?.screen + " showComposeOverlay=" + state?.showComposeOverlay + " gameRequested=" + gameRequested)
             System.out.flush()
         }
@@ -285,8 +287,8 @@ class SwingAppHost private constructor(
         ): SwingAppHost {
             checkEdt() // Check before creating even the first Swing/Compose/native component.
             System.setProperty("org.lwjgl.opengl.contextAPI", "native")
-            val frame = JFrame(System.getProperty("rwx.windowTitle")
-                ?: System.getenv("RWX_WINDOW_TITLE") ?: "RWX Game").apply { isUndecorated = fullscreen }
+            val frame = JFrame(RwxFlags.getString("RWX_WINDOW_TITLE", "rwx.windowTitle", "RWX Game"))
+                .apply { isUndecorated = fullscreen }
             val canvas = SlickAwtGLCanvas(GLData().apply { alphaSize = 8; depthSize = 24; stencilSize = 8 }, 0)
             val host = SwingAppHost(
                 frame, canvas, createDesktopComposePanel(), shutdownRenderer,

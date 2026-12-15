@@ -260,32 +260,18 @@ public abstract class OrderableUnit extends UnitBase {
 
     // ===== RWX 单位更新 LOD =====
     /**
-     * 开关：-Drwx.unitLod=0 关闭（回到「每个单位每帧都 update」）。
+     * 开关：-Drwx.unitLod=0（或 RWX_UNIT_LOD=0）关闭，回到「每个单位每帧都 update」。
      * 默认开启，见 {@link #rwxLodStride()}。
      */
-    public static final boolean RWX_UNIT_LOD =
-            !"0".equals(System.getProperty("rwx.unitLod", "1"));
+    public static final boolean RWX_UNIT_LOD = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_UNIT_LOD", "rwx.unitLod", true);
 
-    /** 冷档最多隔几帧更新一次（1..8）。-Drwx.unitLodMax=4 */
-    public static final int RWX_UNIT_LOD_MAX = rwxLodMax();
+    /** 冷档最多隔几帧更新一次（1..8，单位 tick）。-Drwx.unitLodMax=4 */
+    public static final int RWX_UNIT_LOD_MAX = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_UNIT_LOD_MAX", "rwx.unitLodMax", 4, 1, 8);
 
-    private static int rwxLodMax() {
-        int v = 4;
-        try {
-            v = Integer.parseInt(System.getProperty("rwx.unitLodMax", "4").trim());
-        } catch (Exception ignored) {
-        }
-        if (v < 1) {
-            v = 1;
-        }
-        if (v > 8) {
-            v = 8;
-        }
-        return v;
-    }
-
-    /** 跳过更新期间累积的 delta，下次真正 update 时一并补上，保证速度/计时在平均意义上不变。 */
-    public float rwxLodAccum;
+    /** 跳过更新期间累积的 delta（单位：秒，与 update 的 deltaSpeed 同口径），下次真正 update 时一并补上，保证速度/计时在平均意义上不变。 */
+    public float rwxLodAccumDelta;
 
     /**
      * 本帧的更新间隔（1 = 每帧）。
@@ -4561,7 +4547,7 @@ public abstract class OrderableUnit extends UnitBase {
     }
 
     private int rwxMigrateRadius() {
-        return Math.min(RwxRouteTuning.MIGRATE_MAX_RADIUS, 4 + this.rwxRouteMigrateTry * 8);
+        return Math.min(RwxRouteTuning.MIGRATE_MAX_RADIUS_TILES, 4 + this.rwxRouteMigrateTry * 8);
     }
 
     /**

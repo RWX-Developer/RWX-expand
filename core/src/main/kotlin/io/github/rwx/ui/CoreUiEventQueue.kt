@@ -1,5 +1,7 @@
 package io.github.rwx.ui
 
+import io.github.rwx.probe.RwxFlags
+
 import io.github.rwx.logger
 import com.corrodinggames.rts.gameFramework.network.PasswordHandler
 import io.github.rwx.map.PortalTransferMessage
@@ -103,7 +105,7 @@ sealed interface CoreUiEvent {
 }
 
 object CoreUiEventQueue {
-    private val debugSlickMenu = System.getenv("RWX_DEBUG_SLICK_MENU") == "1"
+    private val debugSlickMenu = RwxFlags.isOn("RWX_DEBUG_SLICK_MENU", "rwx.debugSlickMenu")
     private val pending = ConcurrentLinkedQueue<CoreUiEvent>()
     private val originalRoomListRefreshPending = AtomicBoolean(false)
     private val p2pRoomListRefreshPending = AtomicBoolean(false)

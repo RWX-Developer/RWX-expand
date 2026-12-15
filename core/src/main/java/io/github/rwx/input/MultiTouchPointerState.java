@@ -4,7 +4,8 @@ import com.corrodinggames.rts.gameFramework.GameEngine;
 
 /* Legacy pointer-state shape retained while input is supplied by Kool. */
 public class MultiTouchPointerState {
-    private static final boolean DEBUG_SLICK_MENU = "1".equals(System.getenv("RWX_DEBUG_SLICK_MENU"));
+    private static final boolean DEBUG_SLICK_MENU = io.github.rwx.probe.RwxFlags.isOn(
+            "RWX_DEBUG_SLICK_MENU", "rwx.debugSlickMenu");
 
     private int numPointers;
 

@@ -1,5 +1,7 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 import java.awt.AWTEvent
 import java.awt.Canvas
 import java.awt.Dimension
@@ -93,7 +95,7 @@ object SlickCanvasHost {
      * 这里用一次 1 像素的尺寸抖动逼 surface 重建，外加两次 repaint 顶替那下手动操作。
      */
     private val presentationNudgeEnabled: Boolean by lazy {
-        System.getProperty("rwx.presentationNudge")?.toBoolean() ?: true
+        RwxFlags.isOnDefault("RWX_PRESENTATION_NUDGE", "rwx.presentationNudge", true)
     }
 
     @Volatile

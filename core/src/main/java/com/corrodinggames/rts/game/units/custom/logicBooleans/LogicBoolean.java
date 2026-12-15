@@ -205,7 +205,7 @@ public abstract class LogicBoolean implements Cloneable {
     }
 
     public LogicBooleanLoader.ParameterMapping getParameters() {
-        // RWX: 并行单位解析时首次构造某个布尔类型的 ParameterMapping 会发生并发
+        // RWX：并行单位解析时首次构造某个布尔类型的 ParameterMapping 会发生并发
         // check-then-put，HashMap 可能扩容/丢条目并抛 ConcurrentModificationException。
         // 只在首次构造时同步，命中后仍是一次普通读取。
         LogicBooleanLoader.ParameterMapping parameterMapping = (LogicBooleanLoader.ParameterMapping) parameterMappings.get(getClass());
@@ -704,9 +704,11 @@ public abstract class LogicBoolean implements Cloneable {
         //      直接返回总数（`> 999999` 恒假的空转条件秒判）。仅在 targetTeam 为普通颜色队或
         //      敌/友军求和时启用——SystemTeam(TEAM_ALL/UNKNOWN) 的统计与索引桶不保证同步，保守不锁。
         // == / != / full / empty / 无阈值纯读取一律保持精确。-Drwx.countLock=0 整体退回原行为。
-        public static final boolean rwxCountLock = !"0".equals(System.getProperty("rwx.countLock", "1"));
+        public static final boolean rwxCountLock = io.github.rwx.probe.RwxFlags.isOnDefault(
+                "RWX_COUNT_LOCK", "rwx.countLock", true);
         // -Drwx.countVerify=1：跳过时仍然真扫一遍并核对两种答案的比较结果，只用于取证（很慢）。
-        public static final boolean rwxCountVerify = "1".equals(System.getProperty("rwx.countVerify", "0"));
+        public static final boolean rwxCountVerify = io.github.rwx.probe.RwxFlags.isOn(
+                "RWX_COUNT_VERIFY", "rwx.countVerify");
         public static int RWX_LOCK_N = 0;
         public static int RWX_LOCK_MISMATCH = 0;
         // 本节点的结果必须精确：被 == / != 或数学运算消费时，饱和值与总数都会改变判断，

@@ -1,5 +1,7 @@
 package io.github.rwx.slick
 
+import io.github.rwx.probe.RwxFlags
+
 import com.corrodinggames.rts.gameFramework.GameEngine
 import com.corrodinggames.rts.gameFramework.PlatformCallbacks
 import com.corrodinggames.rts.gameFramework.graphics.GraphicsEngine
@@ -37,7 +39,7 @@ class SlickGameSession(
      * 默认开启（只写 logs/rwx-full.log），`-Drwx.loadTrace=0` 关闭。
      */
     private val loadTraceEnabled =
-        System.getProperty("rwx.loadTrace", System.getenv("RWX_LOAD_TRACE") ?: "1") != "0"
+        RwxFlags.getString("RWX_LOAD_TRACE", "rwx.loadTrace", "1") != "0"
     @Volatile
     private var loadTraceStartNanos = 0L
     @Volatile
@@ -209,8 +211,7 @@ class SlickGameSession(
         )
     private fun configureLwjgl2Natives() {
         System.setProperty("org.lwjgl.opengl.contextAPI", "native")
-        val nativesDir = System.getProperty("rwx.slick.nativesDir")
-            ?: System.getenv("RWX_SLICK_NATIVES_DIR")
+        val nativesDir = RwxFlags.getString("RWX_SLICK_NATIVES_DIR", "rwx.slick.nativesDir", null)
             ?: return
         System.setProperty("org.lwjgl.librarypath", nativesDir)
         System.setProperty("java.library.path", nativesDir)

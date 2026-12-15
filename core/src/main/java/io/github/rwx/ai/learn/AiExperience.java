@@ -29,8 +29,8 @@ public final class AiExperience {
     /** 建议需要的最少样本数。低于这个数不做任何加权，避免一局定终身。 */
     public static final int MIN_SAMPLE = 4;
 
-    private static final boolean ENABLED = !"0".equals(
-            System.getProperty("rwx.aiLearn", "1"));
+    private static final boolean ENABLED = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_AI_LEARN", "rwx.aiLearn", true);
 
     private static final Object LOCK = new Object();
     /** 每个模组组合一个库文件；键是 {@link #currentModKey()}。 */

@@ -614,7 +614,7 @@ public final class CustomUnitConfig implements UnitType {
     public int recommendedInEachBaseNum;
     /* JADX INFO: renamed from: fB */
     public float recommendedInEachBasePriorityIfUnmet;
-    /* RWX: 作者没写 [ai]buildPriority 和 [ai]recommendedInEachBaseNum 时为 true，
+    /* RWX：作者没写 [ai]buildPriority 和 [ai]recommendedInEachBaseNum 时为 true，
        BaseZone 按原版同角色阶梯给该建筑打分，而不是 0.05 平权重 */
     public boolean rwAiBuildDefaultsUntouched;
     /* JADX INFO: renamed from: fC */

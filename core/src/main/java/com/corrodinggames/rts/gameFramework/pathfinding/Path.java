@@ -206,7 +206,7 @@ public class Path {
         // RWX：图外目标不再被钳成边界格。以前钳完之后单位会「一路开到地图边缘停住」，
         // 看起来像它自己往墙上撞。-Drwx.clampEdge=1 可恢复旧行为（钳回边界）。
         if (s < 0 || s2 < 0 || s > this.a.widthTiles - 1 || s2 > this.a.heightTiles - 1) {
-            if (!"1".equals(System.getProperty("rwx.clampEdge", "0").trim())) {
+            if (!io.github.rwx.probe.RwxFlags.isOn("RWX_CLAMP_EDGE", "rwx.clampEdge")) {
                 this.rwxTargetOutOfMap = true;
             }
         }
@@ -218,7 +218,7 @@ public class Path {
         // RWX：终点格子不再钳进地图（老师要求）。原样保留坐标；
         // 图外的情况已经在上面记成 rwxTargetOutOfMap，由求解器直接判不可达。
         // 想恢复旧的钳制行为：-Drwx.clampEdge=1。
-        boolean rwxClampEnd = "1".equals(System.getProperty("rwx.clampEdge", "0").trim());
+        boolean rwxClampEnd = io.github.rwx.probe.RwxFlags.isOn("RWX_CLAMP_EDGE", "rwx.clampEdge");
         if (rwxClampEnd) {
             if (s < 0) { s = 0; }
             if (s2 < 0) { s2 = 0; }

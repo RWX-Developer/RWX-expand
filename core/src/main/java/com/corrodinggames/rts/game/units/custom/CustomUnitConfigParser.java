@@ -102,14 +102,9 @@ public class CustomUnitConfigParser {
     private static boolean PARALLEL_UNIT_ENABLED = rwxComputeParallelUnit();
 
     private static boolean rwxComputeParallelUnit() {
-        String property = System.getProperty("rwx.parallelUnitParse");
-        if ("false".equalsIgnoreCase(property)) {
-            return false;
-        }
-        if ("true".equalsIgnoreCase(property)) {
-            return true;
-        }
-        return io.github.rwx.probe.RwxFlags.isOnDefault("RWX_PARALLEL_UNIT", true);
+        String value = io.github.rwx.probe.RwxFlags.getString(
+                "RWX_PARALLEL_UNIT", "rwx.parallelUnitParse", "1");
+        return !("0".equals(value) || "false".equalsIgnoreCase(value));
     }
 
     // 静态字段在类加载时就定型，那时容器（Koin）还没起来、读不到 flags 文件。
@@ -2546,7 +2541,7 @@ public class CustomUnitConfigParser {
                 }
                 customUnitConfig.aiTags = iniFile.getAnimationSet(customUnitConfig, "ai", "aiTags", (AnimationSet) null);
                 customUnitConfig.disableUse = iniFile.getBoolean("ai", "disableUse", (Boolean) false).booleanValue();
-                // RWX: 作者完全没写 [ai] 建造键时记下来，BaseZone 按原版同角色阶梯打分
+                // RWX：作者完全没写 [ai] 建造键时记下来，BaseZone 按原版同角色阶梯打分
                 // （原版矿场 0.98/工厂 0.8/炮塔 0.47 vs 模组默认 0.05，差 16~20 倍）
                 customUnitConfig.rwAiBuildDefaultsUntouched = !iniFile.hasKey("ai", "buildPriority")
                         && !iniFile.hasKey("ai", "recommendedInEachBaseNum")
@@ -2566,7 +2561,7 @@ public class CustomUnitConfigParser {
                     throw new RuntimeException("[ai]recommendedInEachBaseNum is smaller than maxEachBase");
                 }
                 if (customUnitConfig.rwAiBuildDefaultsUntouched) {
-                    // RWX: 原版建筑没有每基地 2 座的隐性硬帽，模组建筑也不该有
+                    // RWX：原版建筑没有每基地 2 座的隐性硬帽，模组建筑也不该有
                     customUnitConfig.maxEachBase = -1;
                 }
                 if (!customUnitConfig.isBuildingUnit) {
