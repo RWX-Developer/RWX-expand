@@ -173,3 +173,38 @@ java -Drwx.flowField=0 -Dbench.target=2000 ... （同上，去掉三个开关）
 3. `PathSolver.e()` 每次返回 `new LinkedList` 路径对象（结果对象，难以避免）。
 4. `CustomUnit` 的触发条件求值已经按 `RWX_TRIG_STRIDE` 分帧；若 2000 单位交火仍卡，
    下一步应量 GUI 渲染（`RD_UNITS` 每个精灵一次 draw call），headless 测不到。
+
+## 8. 补充：全场单位查询合批 + 渲染合批/去分配（2026-12-15）
+
+### 8.1 全场单位表遍历：同类查询同 tick 合批
+
+- `FirstUnitReference.getSingleRaw`（模组逻辑 `globalSearchForFirstUnit(...)`）：
+  原来每次调用 O(N) 扫 `BaseUnit.bE`。模组 `通用/Rank*.template` 里单位死亡等
+  事件会 `sendMessageTo: globalSearchForFirstUnit(withTag='战场等级指示器')`，
+  多单位同 tick 查询时是 O(N²)。现在以
+  `(tag 对象, relation, 询问方队伍, incompleteBuildings)` 为键，同 tick 只扫一次，
+  记录「前两个匹配单位」；返回第一个（若正好是询问者则返回第二个），与原逻辑
+  「跳过 orderableUnit == baseUnit」逐条等价。缓存以 tick + `UnitList.modCount`
+  判过期（增/删/替换都会 bump）。上限 32 条，满了不缓存。
+- `GameLogic.update`：`pendingCount == 0` 短路，不再每 tick new 零长数组。
+
+### 8.2 Slick 渲染：裁剪去重 + 变换栈池化
+
+| 位置 | 原来 | 现在 |
+|---|---|---|
+| `SlickGraphicsEngine.applyClip` | 每次调用都 `Renderer.flush()`（冲掉 VAO 顶点批）+ `clearClip()/setClip()`（每次 glEnable/glDisable(GL_SCISSOR_TEST) + glScissor） | 缓存上次真正下发的裁剪区（矩形 / 是否为空 / Graphics 实例）；未变直接返回。每帧 `setGraphics` 与切换 Graphics 时强制失效重下发 |
+| `SlickGraphicsEngine.i()/j()` | `transform.copy()`（data class）每次分配一个 TransformState；每单位绘制 2~4 次 | `transformPool` 复用 + `copyFrom()`，零分配 |
+
+关键原因：`OrderableUnit.c` 每个单位 `k()/l()` 保存/恢复变换，`l()` 必调
+`applyClip()` → 每单位一次 VAO flush + scissor 开关，合批完全失效。
+去掉后，连续同贴图绘制可重新攒进 VAO 批次（同屏 5000 顶点一批）。
+
+### 8.3 剩余候选（真机 GUI 渲染仍重时再查，headless 测不到）
+
+1. 单位贴图逐个绑定：不同兵种贴图不同时 `glBindTexture` 仍会冲掉 VAO 批；
+   根本解法是图集（atlas），但模组贴图是运行时加载的 PNG，改动面大。
+2. `GameLogic.drawGame` 逐帧 `Collections.sort(renderList, ei)` + 多趟全表循环；
+   要减只能做"增量排序/脏标"，风险高收益待量。
+3. `EffectManager.drawEffect` 每层都遍历整张 effects 数组（固定容量），
+   可改成按层活动索引；待真机 RWX_PROF_RENDER 数据验证。
+4. 模组逻辑里其它含单位遍历的条件（`numberOfUnitsIn*` 已由 RwxRangeCountCache 缓存）。
