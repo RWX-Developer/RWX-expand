@@ -36,6 +36,7 @@ public final class AiExperienceRecorder {
 
     /** 新开一局时清零。由 loadLevel 侧调用。 */
     public static void resetForNewGame() {
+        AiExperience.invalidateModKeyCache();
         recordedThisGame = false;
         firstAttackTick = 0L;
         peakUnits = 0;

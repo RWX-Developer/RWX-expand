@@ -38,6 +38,14 @@ public abstract class UnitBuildStrategy {
             * AiEconomy.rwxPriorityMultiplier(this.aiController, unitBuildPriority.unitType, 1, null, ge.currentTick);
     }
 
+    // RWX：同 tick 内重复调用 getRandomUnitTypeWithPrice 时复用上一轮算好的权重数组。
+    // 原来每次调用要遍历两遍 unitPriorities、每项调一次 rwxPriorityMultiplier
+    // （内部 evaluate + snapshot 加锁 + 经验库查询），12 连发 tryBuildCombatUnits 会重复几十倍。
+    // 权重只取决于 (队伍, 兵种, tick) —— 同 tick 结果一致，跨 tick 自动重算。
+    private float[] rwxWeightCache = new float[0];
+    private long rwxWeightTick = -1L;
+    private int rwxWeightSize = -1;
+
     /* JADX INFO: renamed from: a */
     public abstract boolean canBuildUnit(UnitType unitType);
 
@@ -81,6 +89,7 @@ public abstract class UnitBuildStrategy {
             }
         }
         this.shuffledUnits = new ArrayList(this.unitPriorities);
+        this.rwxWeightTick = -1L;
         if (this.unitPriorities.size() == 0) {
             GameEngine.log("AI: rebuildUnitMix: no units in unitMix:" + this.strategyName);
         }
@@ -120,12 +129,29 @@ public abstract class UnitBuildStrategy {
             GameEngine.log("AI: getRandomUnitType: no units in unitMix:" + this.strategyName);
             return null;
         }
+        int rwxN = this.unitPriorities.size();
+        GameEngine rwxGe = GameEngine.getInstance();
+        long rwxTick = rwxGe == null ? -1L : rwxGe.currentTick;
+        float[] rwxWeights = this.rwxWeightCache;
+        if (rwxWeights.length < rwxN) {
+            rwxWeights = new float[rwxN + 4];
+            this.rwxWeightCache = rwxWeights;
+            this.rwxWeightTick = -1L;
+        }
+        if (this.rwxWeightTick != rwxTick || this.rwxWeightSize != rwxN) {
+            for (int k = 0; k < rwxN; k++) {
+                rwxWeights[k] = rwxWeight((UnitBuildPriority) this.unitPriorities.get(k));
+            }
+            this.rwxWeightTick = rwxTick;
+            this.rwxWeightSize = rwxN;
+        }
         float f = 0.0f;
         int i2 = 0;
-        for (UnitBuildPriority unitBuildPriority : this.unitPriorities) {
+        for (int k = 0; k < rwxN; k++) {
+            UnitBuildPriority unitBuildPriority = (UnitBuildPriority) this.unitPriorities.get(k);
             if (matchesMovementType(unitBuildPriority.unitType, unitMovementType)
                     && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority.unitType, 1) <= i)) {
-                f += rwxWeight(unitBuildPriority);
+                f += rwxWeights[k];
                 i2++;
             }
         }
@@ -134,10 +160,11 @@ public abstract class UnitBuildStrategy {
         }
         float fRandomFloatInRange = Utility.randomFloatInRange(0.0f, f);
         float f2 = 0.0f;
-        for (UnitBuildPriority unitBuildPriority2 : this.unitPriorities) {
+        for (int k = 0; k < rwxN; k++) {
+            UnitBuildPriority unitBuildPriority2 = (UnitBuildPriority) this.unitPriorities.get(k);
             if (matchesMovementType(unitBuildPriority2.unitType, unitMovementType)
                     && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority2.unitType, 1) <= i)) {
-                f2 += rwxWeight(unitBuildPriority2);
+                f2 += rwxWeights[k];
                 if (f2 > fRandomFloatInRange) {
                     return unitBuildPriority2.unitType;
                 }

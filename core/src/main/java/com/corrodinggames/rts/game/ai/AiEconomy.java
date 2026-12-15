@@ -382,8 +382,7 @@ public final class AiEconomy {
                 if (engine != null) {
                     io.github.rwx.ai.learn.AiExperienceAdvice advice =
                             io.github.rwx.ai.learn.AiExperience.adviceFor(
-                                    io.github.rwx.ai.learn.AiExperience.normalizeMapKey(
-                                            engine.getCurrentMapPath()),
+                                    engine.getCurrentMapPath(),
                                     io.github.rwx.ai.learn.AiExperienceRecorder.difficultyName(engine));
                     mult *= (float) advice.unitWeight(type.getUnitTypeDescriptionShort());
                 }

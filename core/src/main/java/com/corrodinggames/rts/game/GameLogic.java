@@ -1734,6 +1734,7 @@ public class GameLogic extends GameEngine {
         }
         io.github.rwx.probe.RwxPerf.stateSum(this.currentTick, this.networkEngine.stateChecksum);
         if (this.currentTick % 600 == 0) {
+            rwxLogIndicatorDiag();
             io.github.rwx.probe.RwxPerf.out("RWX_LOD tick=" + this.currentTick
                     + " hot=" + rwxLodHot + " warm=" + rwxLodWarm + " cold=" + rwxLodCold
                     + " lod=" + (OrderableUnit.RWX_UNIT_LOD ? OrderableUnit.RWX_UNIT_LOD_MAX : 0));
@@ -1752,6 +1753,92 @@ public class GameLogic extends GameEngine {
                 this.commandController.pendingCommands.size() + this.commandController.queuedCommands.size(),
                 pendingCount,
                 transactionalArrayListDK.completedOperations.size());
+    }
+
+    /**
+     * RWX 诊断：战场等级指示器状态（每 600 tick 一行，进 rwx-full.log）。
+     * 排查「沙盒观战时战场烈度不升级」：看指示器是否存在/是否被隐藏/自身标签/UP 资源，
+     * 以及中立队 TEAM_ALL 上各战争等级标签的计数。
+     */
+    private static void rwxLogIndicatorDiag() {
+        try {
+            GameEngine ge = GameEngine.getInstance();
+            StringBuilder sb = new StringBuilder("RWX_INDICATOR tick=")
+                    .append(ge == null ? -1 : ge.currentTick);
+            BaseUnit ind = null;
+            BaseUnit[] arr = BaseUnit.bE.a();
+            int n = Math.min(BaseUnit.bE.size(), arr.length);
+            for (int i = 0; i < n; i++) {
+                BaseUnit u = arr[i];
+                if (u == null || u.r() == null) {
+                    continue;
+                }
+                if ("战场等级指示器".equals(u.r().getUnitTypeDescriptionShort())) {
+                    ind = u;
+                    break;
+                }
+            }
+            if (ind == null) {
+                sb.append(" exists=false");
+            } else {
+                sb.append(" exists=true id=").append(ind.objectId)
+                        .append(" team=").append(ind.team == null ? "-" : String.valueOf(ind.team.teamId))
+                        .append(" bp=").append(ind.buildProgress)
+                        .append(" dead=").append(ind.isDead)
+                        .append(" hidden=").append(ind.isHidden);
+                com.corrodinggames.rts.game.units.custom.AnimationSet tags = ind.getTags();
+                sb.append(" tags=[");
+                if (tags != null && tags.a != null) {
+                    for (int i = 0; i < tags.a.length; i++) {
+                        if (i > 0) {
+                            sb.append(',');
+                        }
+                        sb.append(tags.a[i]);
+                    }
+                }
+                sb.append(']');
+                try {
+                    com.corrodinggames.rts.game.units.custom.condition.StoredResources sr = ind.getCustomResources();
+                    sb.append(" res={");
+                    if (sr != null) {
+                        Object[] resArr = sr.b.a();
+                        boolean first = true;
+                        for (int i = 0; i < sr.b.size; i++) {
+                            com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry e =
+                                    (com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) resArr[i];
+                            if (e == null || e.a == null) {
+                                continue;
+                            }
+                            if (!first) {
+                                sb.append(',');
+                            }
+                            first = false;
+                            sb.append(e.a.b).append('=').append((int) e.b);
+                        }
+                    }
+                    sb.append('}');
+                } catch (Throwable ignored) {
+                }
+            }
+            sb.append(" neutral{");
+            String[] names = {"开局中烈度", "开局高烈度", "中烈度战争", "高烈度战争", "战役级", "战略决战"};
+            for (int i = 0; i < names.length; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                try {
+                    com.corrodinggames.rts.game.units.custom.AnimationTag t =
+                            com.corrodinggames.rts.game.units.custom.AnimationTag.c(names[i]);
+                    sb.append(names[i]).append('=')
+                            .append(PlayerTeam.TEAM_ALL.getUnitCountWithTag(t, false, false));
+                } catch (Throwable ignored) {
+                    sb.append(names[i]).append("=?");
+                }
+            }
+            sb.append("} total=").append(PlayerTeam.TEAM_ALL.getUnitCount(false, false));
+            io.github.rwx.probe.RwxFullProbe.out(sb.toString());
+        } catch (Throwable ignored) {
+        }
     }
 
     /* JADX INFO: renamed from: a */

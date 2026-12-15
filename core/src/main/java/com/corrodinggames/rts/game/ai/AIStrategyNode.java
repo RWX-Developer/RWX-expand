@@ -646,6 +646,7 @@ public abstract class AIStrategyNode extends Serializable {
         int cellSize;
         long stamp;
         int unitCount;
+        int buildingVersion;
     }
 
     private static final java.util.WeakHashMap<AIStrategyNode, RwxLayoutCache> RWX_LAYOUTS =
@@ -819,9 +820,9 @@ public abstract class AIStrategyNode extends Serializable {
                 && Math.abs(rwxCache.posY - this.posY) <= rwxTileH * 3.0f
                 && Math.abs(rwxCache.radius - this.radius) <= Math.max(rwxTileW * 2.0f, this.radius * 0.15f)
                 && rwxCache.cellSize == cellSize
-                // 场上单位数量变了（新建筑/新敌人/盟友建筑）才重建分区；
-                // 数量没变就一直复用，不再按帧/按建造请求重扫全场。
-                && rwxCache.unitCount == BaseUnit.bE.size()
+                // 建筑结构变了（新建筑/拆建筑/盟友建筑）才重建分区；
+                // 战斗单位增删不再让布局缓存失效（混战时每死一个兵就重扫全场重建网格）。
+                && rwxCache.buildingVersion == BaseUnit.rwxBuildingVersion
                 // 时钟回退（新一局 gameTimeMillis 归零）也算过期，不能拿上一局的分区
                 && rwxAge >= 0L && rwxAge <= RWX_LAYOUT_TTL_MS) {
             return rwxCache.plan;
@@ -1015,6 +1016,7 @@ public abstract class AIStrategyNode extends Serializable {
         rwxCache.cellSize = cellSize;
         rwxCache.stamp = rwxNow;
         rwxCache.unitCount = BaseUnit.bE.size();
+        rwxCache.buildingVersion = BaseUnit.rwxBuildingVersion;
         synchronized (RWX_LAYOUTS) {
             RWX_LAYOUTS.put(this, rwxCache);
         }

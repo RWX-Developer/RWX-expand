@@ -747,7 +747,12 @@ class SlickGraphicsEngine private constructor(
         renderer.glTexCoord2f(rightU, topV)
         renderer.glVertex3f(topRightX, topRightY, 0f)
         renderer.glEnd()
-        graphics.bindCurrentColor()
+        // 顶点数组批处理模式下颜色是逐顶点记录的，收尾再绑一次 Graphics 当前色只会让
+        // 下一张四边形被迫重复 glColor4f（白→着色→白→着色）；后续非贴图绘制走 withPaint
+        // 会自己重设颜色，这里只在即时模式保留原来的保险。
+        if (!slickRendererBatchesQuads) {
+            graphics.bindCurrentColor()
+        }
     }
 
     private fun tileTexture(

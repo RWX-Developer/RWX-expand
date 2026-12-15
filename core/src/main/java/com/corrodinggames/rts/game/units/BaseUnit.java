@@ -58,6 +58,13 @@ public abstract class BaseUnit extends SizedObject {
      */
     public String pendingPortalTransfer;
 
+    /**
+     * RWX：建筑结构版本号。建筑单位进/出队伍统计时 +1。
+     * 基地布局缓存（AIStrategyNode.rwxLayoutPlan）只依赖基地/建筑/地形，不依赖战斗单位数量；
+     * 原来用 BaseUnit.bE.size() 当指纹，混战时每死一个兵就重算整张布局网格。
+     */
+    public static int rwxBuildingVersion;
+
     public final boolean isTransferUnavailable() {
         return this.pendingPortalTransfer != null || this.isDestroyed;
     }

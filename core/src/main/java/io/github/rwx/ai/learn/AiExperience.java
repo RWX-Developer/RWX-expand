@@ -51,9 +51,22 @@ public final class AiExperience {
      * 取某张图某个难度的历史建议。同一次启动内结果缓存，重复调用无 IO。
      * 永远不会返回 null，无数据时返回 {@link AiExperienceAdvice#EMPTY}。
      */
+    /**
+     * 上一次 adviceFor 调用的结果，供高频热路径（单位权重打分）直通命中：
+     * mapKey 是引擎当前地图路径（同局内同一 String 实例），difficulty 是 difficultyName()
+     * 返回的字面量常量。命中时跳过 normalizeMapKey/currentModKey/拼 key/加锁。
+     */
+    private static volatile String rwxLastMapRaw;
+    private static volatile String rwxLastDiff;
+    private static volatile AiExperienceAdvice rwxLastAdvice;
+
     public static AiExperienceAdvice adviceFor(String mapKey, String difficulty) {
         if (!ENABLED) {
             return AiExperienceAdvice.EMPTY;
+        }
+        AiExperienceAdvice fast = rwxLastAdvice;
+        if (fast != null && mapKey == rwxLastMapRaw && difficulty == rwxLastDiff) {
+            return fast;
         }
         String map = normalizeMapKey(mapKey);
         if (map.isEmpty()) {
@@ -62,13 +75,17 @@ public final class AiExperience {
         String diff = difficulty == null || difficulty.isEmpty() ? "normal" : difficulty;
         String mod = currentModKey();
         String cacheKey = mod + '\u0001' + map + '\u0001' + diff;
+        AiExperienceAdvice advice;
         synchronized (LOCK) {
             AiExperienceAdvice cached = ADVICE_CACHE.get(cacheKey);
             if (cached != null) {
+                rwxLastMapRaw = mapKey;
+                rwxLastDiff = difficulty;
+                rwxLastAdvice = cached;
                 return cached;
             }
+            advice = AiExperienceAdvice.EMPTY;
             AiExperienceStore s = store(mod);
-            AiExperienceAdvice advice = AiExperienceAdvice.EMPTY;
             if (s != null) {
                 List<AiExperienceRecord> all = s.loadAll();
                 List<AiExperienceRecord> filtered = new ArrayList<>();
@@ -82,8 +99,11 @@ public final class AiExperience {
             ADVICE_CACHE.put(cacheKey, advice);
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_LEARN_ADVICE mod=" + mod
                     + " map=" + map + " diff=" + diff + " " + advice);
-            return advice;
         }
+        rwxLastMapRaw = mapKey;
+        rwxLastDiff = difficulty;
+        rwxLastAdvice = advice;
+        return advice;
     }
 
     /* ---------------- 结束：写记录 ---------------- */
@@ -173,7 +193,27 @@ public final class AiExperience {
      * 更新一次模组就换一个库，等于把之前的学习成果全部丢掉。
      * 多个模组同时启用时按名字排序拼接，保证同一组合永远落到同一个文件。
      */
+    /** 模组清单在一次启动/一局内不变：缓存 currentModKey() 结果（原实现每次都 new 列表+正则 replaceAll）。 */
+    private static volatile String rwxModKeyCache;
+    private static volatile boolean rwxModKeyCached;
+
+    /** 新一局（模组加载可能变化）时清掉模组键缓存。 */
+    public static void invalidateModKeyCache() {
+        rwxModKeyCache = null;
+        rwxModKeyCached = false;
+    }
+
     private static String currentModKey() {
+        if (rwxModKeyCached) {
+            return rwxModKeyCache;
+        }
+        String computed = computeModKey();
+        rwxModKeyCache = computed;
+        rwxModKeyCached = true;
+        return computed;
+    }
+
+    private static String computeModKey() {
         try {
             GameEngine engine = GameEngine.getInstance();
             if (engine == null || engine.modManager == null) {

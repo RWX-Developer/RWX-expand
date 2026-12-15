@@ -51,6 +51,9 @@ public final class TeamUnitStats {
 
     /* JADX WARN: Multi-variable type inference failed */
     public void a(BaseUnit baseUnit) {
+        if (baseUnit.bI()) {
+            BaseUnit.rwxBuildingVersion++;
+        }
         this.totalUnitCount++;
         if (baseUnit.buildProgress < 1.0f) {
             this.incompleteUnitCount++;
@@ -105,6 +108,9 @@ public final class TeamUnitStats {
 
     /* JADX WARN: Multi-variable type inference failed */
     public void b(BaseUnit baseUnit) {
+        if (baseUnit.bI()) {
+            BaseUnit.rwxBuildingVersion++;
+        }
         this.totalUnitCount--;
         if (baseUnit.buildProgress < 1.0f) {
             this.incompleteUnitCount--;
