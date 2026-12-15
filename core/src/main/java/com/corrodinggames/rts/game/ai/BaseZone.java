@@ -2150,11 +2150,13 @@ public class BaseZone extends AIStrategyNode {
         //（紧邻建造者 ⇒ 必然与建造者同一个陆上连通组 ⇒ 能过落点校验）。
         for (int attempt = 0; attempt < 3; attempt++) {
             PointF pointFE;
+            long rwxLocT = io.github.rwx.probe.RwxPerf.now();
             if (unitType.p()) {
                 pointFE = findClosestResource();
             } else {
                 pointFE = findBuildLocation(unitType);
             }
+            io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_LOC, rwxLocT);
             if (pointFE == null) {
                 if (unitType.p()) {
                     // 只能建在资源点上的建筑（矿场一类），地图上没有资源点时永远放不下：
@@ -2177,7 +2179,9 @@ public class BaseZone extends AIStrategyNode {
                 orderableUnitA = null;
             }
             if (orderableUnitA == null) {
+                long rwxBldT = io.github.rwx.probe.RwxPerf.now();
                 orderableUnitA = findBuilderForUnitType(unitType, pointFE, false);
+                io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_BUILDER, rwxBldT);
             }
             if (orderableUnitA == null) {
                 rwxLogBuildStage(unitType, "no-builder", pointFE, null);
@@ -3255,6 +3259,7 @@ public class BaseZone extends AIStrategyNode {
 
     /* JADX INFO: renamed from: a */
     public void addRandomUnitTypesForBuild(ArrayList arrayList, UnitBuildStrategy unitBuildStrategy, UnitMovementType unitMovementType, int i) {
+        long rwxMixT = io.github.rwx.probe.RwxPerf.now();
         this.rallyPoints.clear();
         for (int i2 = 0; i2 < i; i2++) {
             UnitType randomUnitTypeByMovement = unitBuildStrategy.getRandomUnitTypeByMovement(unitMovementType);
@@ -3263,13 +3268,16 @@ public class BaseZone extends AIStrategyNode {
             }
         }
         arrayList.addAll(this.rallyPoints);
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_MIX, rwxMixT);
     }
 
     /* JADX INFO: renamed from: v */
     public void tryBuildCombatUnits() {
         UnitMovementType unitMovementType;
         BaseUnit closestEnemyUnit;
+        long rwxIdleT = io.github.rwx.probe.RwxPerf.now();
         int iCountIdleCombatUnits = countIdleCombatUnits();
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_IDLE, rwxIdleT);
         int i = 12;
         int i2 = 50;
         if (this.aiController.isInsaneDifficulty()) {
@@ -3320,8 +3328,10 @@ public class BaseZone extends AIStrategyNode {
                 }
             }
             if (this.reclaimScore >= 1.0f && zIsAttackBlockedByConditions && this.lastTimeAttackedByEnemy == 0.0f) {
+                long rwxCntT = io.github.rwx.probe.RwxPerf.now();
                 int iShouldWriteForUnitType = this.aiController.countUnitsForBuildStrategyWithFilter(this.aiController.baseDefenseUnitBuildStrategy, UnitFilterMode.include);
                 int iShouldWriteForUnitType2 = iShouldWriteForUnitType + this.aiController.countUnitsForBuildStrategyWithFilter(this.aiController.scoutUnitBuildStrategy, UnitFilterMode.include);
+                io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_CNT2, rwxCntT);
                 int iCountUnitsInGroups = this.aiController.countUnitsInGroups();
                 if ((AiEconomy.rwxHasResourceBudget(this.aiController, 1700.0d) || iCountUnitsInGroups > 10 || (this.aiController.attackCooldownTimer == 0 && iCountUnitsInGroups >= 1 && iShouldWriteForUnitType == 0)) && (iShouldWriteForUnitType2 < 3 || (iCountUnitsInGroups > 20 && iShouldWriteForUnitType2 < 5))) {
                     if (zShouldLaunchAttack && iShouldWriteForUnitType2 < 2) {

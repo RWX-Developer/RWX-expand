@@ -13,13 +13,47 @@ public final class RwxPerf {
     // 剖析行额外落一份到 logs/rwx-prof.log（工作目录相对路径，即整合包目录）。
     private static java.io.Writer fileOut;
 
-    public static synchronized void out(String line) {
-        // RWX: 这些是调试行（寻路 / 对象队列 / 探针统计）。原实现无论 RWX_PROF
-        // 开关都写 rwx.log 并同步 flush 到 rwx-prof.log，拖动时每帧几十行会放大卡顿。
-        // 只在显式开启 RWX_PROF 或全量探针时才输出。
-        if (!ON && !io.github.rwx.probe.RwxFullProbe.enabled()) {
+    /**
+     * 逐事件调试行（寻路 RWX_PRUNE_SAFE / RWX_UNREACHABLE、每单位事件等）的开关。
+     *
+     * <p>剖析窗口行（RWX_PROF / RWX_PROF_RENDER / RWX_SPIKE）现在默认开启，但那些
+     * 「每寻路一次、每死一个单位一次」的调试行如果也默认输出，12 分钟对局会写十几 MB、
+     * 十几万行，而且每行 synchronized + flush 都落在逻辑线程上（实测 106k 条
+     * RWX_PRUNE_SAFE + 52k 条 RWX_UNREACHABLE），本身就会导致掉帧。
+     * 所以调试行单独收口：显式 RWX_PROF=1 / RWX_PROF_VERBOSE=1 才输出。
+     */
+    private static volatile int rwxVerboseState = 0; // 0=未判定 1=开 2=关
+
+    private static boolean rwxVerboseOn() {
+        int st = rwxVerboseState;
+        if (st != 0) {
+            return st == 1;
+        }
+        boolean on = "1".equals(String.valueOf(System.getenv("RWX_PROF")).trim())
+                || "1".equals(String.valueOf(System.getenv("RWX_PROF_VERBOSE")).trim())
+                || RwxFlags.isOn("RWX_PROF")
+                || RwxFlags.isOn("RWX_PROF_VERBOSE");
+        rwxVerboseState = on ? 1 : 2;
+        return on;
+    }
+
+    /** 调试行出口：默认不输出，需显式开 verbose 或全量探针。 */
+    public static void out(String line) {
+        if (!rwxVerboseOn() && !io.github.rwx.probe.RwxFullProbe.enabled()) {
             return;
         }
+        outInternal(line);
+    }
+
+    /** 剖析窗口行出口（RWX_PROF / RWX_PROF_RENDER / RWX_SPIKE）：跟随 ON，不受 verbose 限制。 */
+    private static void perfOut(String line) {
+        if (!ON) {
+            return;
+        }
+        outInternal(line);
+    }
+
+    private static synchronized void outInternal(String line) {
         GameEngine.log(line);
         try {
             if (fileOut == null) {
@@ -100,7 +134,13 @@ public final class RwxPerf {
     public static final int U_TOWARD = 45;  // applyMovementToward（朝目标转向与加速）
     public static final int U_MIGRATE = 46; // rwxMigrateBlockedEndpoint（终点迁移，RWX 自加）
     public static final int U_WATCH = 47;   // rwxRouteWatch（路线巡检，RWX 自加）
-    private static final int SECTIONS = 48;
+    // RWX：aiStrat / aiTryB / aiTBU 尖峰细分（实机实测单次 80~180ms，需定位到具体函数）
+    public static final int AI_IDLE = 48;   // tryBuildCombatUnits: countIdleCombatUnits
+    public static final int AI_MIX = 49;    // addRandomUnitTypesForBuild（getRandomUnitTypeByMovement/权重）
+    public static final int AI_CNT2 = 50;   // countUnitsForBuildStrategyWithFilter
+    public static final int AI_LOC = 51;    // tryBuildUnit: findBuildLocation / findClosestResource
+    public static final int AI_BUILDER = 52; // tryBuildUnit: findBuilderForUnitType
+    private static final int SECTIONS = 53;
     private static final String[] NAMES = {
             "commands", "objects", "spatial", "collision", "custom",
             "teams", "effects", "minimap", "pathing", "teamAI", "defeat",
@@ -110,7 +150,7 @@ public final class RwxPerf {
             "aiFAB", "aiGBB", "aiTBU", "cNet",
             "aiCanB", "aiCnt", "aiFCR",
             "uBase", "uMove", "uTarget", "uCollQ", "uApply", "uPath", "uState", "uToward",
-            "uMigrate", "uWatch"};
+            "uMigrate", "uWatch", "aiIdle", "aiMix", "aiCnt2", "aiLoc", "aiBuilder"};
 
     // RWX：剖析默认开启（用户双击启动时没有环境变量，之前必须手动设 RWX_PROF=1 才有数据）；
     // 关掉用 RWX_PROF=0（环境变量或 rwx-flags.txt）。每 600 tick/帧各写一行到 logs\rwx-prof.log，
@@ -268,7 +308,7 @@ private static boolean onResolved;
             return;
         }
         sc.computeChecksums();
-        out("RWX_STATE_SUM tick=" + tick
+        perfOut("RWX_STATE_SUM tick=" + tick
                 + " total=" + sc.totalChecksum
                 + " pos=" + sc.unitPositionChecksum.value
                 + " hp=" + sc.unitHealthChecksum.value
@@ -343,7 +383,7 @@ private static boolean onResolved;
             }
             ss.append(" worst=").append(worst >= 0 ? NAMES[worst] : "?");
             ss.append(gcInfo());
-            out(ss.toString());
+            perfOut(ss.toString());
         }
         frames++;
         if (tick % 600 != 0 || frames == 0) {
@@ -370,7 +410,7 @@ private static boolean onResolved;
                     .append(String.format("%.2f/%.1f", avg, mx)).append("ms");
         }
         sb.append(gcInfo());
-        out(sb.toString());
+        perfOut(sb.toString());
         java.util.Arrays.fill(acc, 0L);
         java.util.Arrays.fill(max, 0L);
         trigWin = 0L;
@@ -487,7 +527,7 @@ private static boolean onResolved;
         }
         Runtime rt = Runtime.getRuntime();
         sb.append(" objs=").append(renderObjects).append(" umode=").append(uMode).append(" heap=").append((rt.totalMemory() - rt.freeMemory()) >> 20).append("MB");
-        out(sb.toString());
+        perfOut(sb.toString());
         renderAcc = 0L;
         renderMax = 0L;
         renderFrames = 0;
