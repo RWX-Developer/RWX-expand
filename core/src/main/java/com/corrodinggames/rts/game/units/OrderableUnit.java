@@ -274,6 +274,16 @@ public abstract class OrderableUnit extends UnitBase {
     public float rwxLodAccumDelta;
 
     /**
+     * RWX：单位出生后尚未做过首次 update。
+     *
+     * <p>首次 update 必须做：CustomUnit 在其中消费 frameAnimationReverse（created 事件），
+     * 并以 z=true 无条件求值一遍 autoTrigger（含 convertTo 开局选择）。如果新单位在出生帧
+     * 被 LOD 跳过，开局单位会停留在「不参与败北判定」的原始类型，PlayerTeam.e() 在 tick 1
+     * 就把该队判全灭并 markForDeath——表现为进局瞬间自爆、开局即判负。
+     */
+    public boolean rwxLodFirstUpdatePending = true;
+
+    /**
      * 本帧的更新间隔（1 = 每帧）。
      *
      * <p>只看单位自身状态与 tick，不看镜头、不看可见性 —— 所以联机锁步下仍然确定。
@@ -288,6 +298,11 @@ public abstract class OrderableUnit extends UnitBase {
      */
     public int rwxLodStride() {
         if (!RWX_UNIT_LOD || RWX_UNIT_LOD_MAX <= 1) {
+            return 1;
+        }
+        // RWX：出生首帧不降频——必须让 created 事件与首轮 autoTrigger（z=true）在出生帧求值，
+        // 否则开局选择单位还没 convertTo 就被败北判定当成「全队只有不可攻击单位」清场。
+        if (this.rwxLodFirstUpdatePending) {
             return 1;
         }
         if (this.isDead || this.pendingPortalTransfer != null) {
@@ -959,6 +974,7 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: a */
     public void update(float f) {
         if (this.pendingPortalTransfer != null) return;
+        this.rwxLodFirstUpdatePending = false;
         float fD;
         float fFastCos;
         float fFastSin;
