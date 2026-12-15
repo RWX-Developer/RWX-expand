@@ -655,47 +655,53 @@ public class BaseZone extends AIStrategyNode {
                     if (ou.canUseActionForUnitType(t, true)) {
                         this.rwxBuilderCanBSet.add(t);
                     } else if (this.aiController.teamId == 6 && rwxCandSkipLogs++ < 300) {
-                        AbstractUnitAction dbgAct = ou.findActionForUnitType(t, true);
-                        String dbgPrice = "-";
-                        if (dbgAct != null) {
-                            com.corrodinggames.rts.game.units.custom.price.UnitPrice p = dbgAct.getPrice();
-                            if (p != null) {
-                                dbgPrice = "credits=" + p.b + ",c=" + (int) p.c + ",d=" + (int) p.d
-                                        + ",e=" + (int) p.e + ",f=" + (int) p.f
-                                        + ",k=" + (p.k == null ? "null" : (p.k.b.size + ""))
-                                        + ",stored=" + (p.k == null ? "-" : String.valueOf(com.corrodinggames.rts.game.units.custom.condition.StoredResources.b(p.k, ou)))
-                                        ;
-                            }
-                        }
-                        String dbgLock = "-";
-                        if (dbgAct instanceof com.corrodinggames.rts.game.units.custom.logic.CustomAction && ou instanceof com.corrodinggames.rts.game.units.custom.CustomUnit) {
-                            com.corrodinggames.rts.game.units.custom.logic.CustomAction ca =
-                                    (com.corrodinggames.rts.game.units.custom.logic.CustomAction) dbgAct;
-                            com.corrodinggames.rts.game.units.custom.CustomUnit cu =
-                                    (com.corrodinggames.rts.game.units.custom.CustomUnit) ou;
-                            dbgLock = "afName=" + ca.actionDef.name
-                                    + ",afStr=" + ca.actionDef.stringId
-                                    + ",locked=" + (ca.actionDef.isLocked == null ? "-" : String.valueOf(ca.actionDef.isLocked.read(cu)))
-                                    + ",lockAlt=" + (ca.actionDef.isLockedAlt == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt.read(cu)))
-                                    + ",lockAlt2=" + (ca.actionDef.isLockedAlt2 == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt2.read(cu)));
-                        }
-                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_CAND_SKIP team=6 tick=" + tick
-                                + " type=" + t.getUnitTypeDescriptionShort()
-                                + " act=" + (dbgAct == null ? "null" : dbgAct.getActionIdString())
-                                + " b=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.b(ou)))
-                                + " afford=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.canAfford(ou, false)))
-                                + " notAvail=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.isNotAvailable(ou)))
-                                + " " + dbgLock
-                                + " blockEffect=" + (dbgAct == null ? "-" : String.valueOf(com.corrodinggames.rts.game.units.g.SpecialActionBlockEffect.a(ou, dbgAct.getActionId())))
-                                + " priceOk=" + (dbgAct == null ? "-" : String.valueOf(dbgAct.getPrice().b(ou)))
-                                + " " + dbgPrice
-                                + " builderEnergy=" + (int) ou.currentEnergy
-                                + " teamCredits=" + (int) ou.team.credits);
+                        rwxLogCandSkip(ou, t, tick);
                     }
                 }
             }
         }
         return this.rwxBuilderCanBSet.isEmpty() ? null : this.rwxBuilderCanBSet;
+    }
+
+    /** 定向诊断：team6 某建筑没进候选池时，把动作/锁/造价状态打一行（限流 300 条）。 */
+    private static void rwxLogCandSkip(OrderableUnit ou, UnitType t, long tick) {
+        AbstractUnitAction act = ou.findActionForUnitType(t, true);
+        StringBuilder sb = new StringBuilder("RWX_AI_CAND_SKIP team=6 tick=").append(tick)
+                .append(" type=").append(t.getUnitTypeDescriptionShort());
+        if (act == null) {
+            io.github.rwx.probe.RwxFullProbe.out(sb.append(" act=null").toString());
+            return;
+        }
+        sb.append(" act=").append(act.getActionIdString())
+                .append(" b=").append(act.b(ou))
+                .append(" afford=").append(act.canAfford(ou, false))
+                .append(" notAvail=").append(act.isNotAvailable(ou));
+        if (act instanceof com.corrodinggames.rts.game.units.custom.logic.CustomAction
+                && ou instanceof com.corrodinggames.rts.game.units.custom.CustomUnit) {
+            com.corrodinggames.rts.game.units.custom.logic.CustomAction ca =
+                    (com.corrodinggames.rts.game.units.custom.logic.CustomAction) act;
+            com.corrodinggames.rts.game.units.custom.CustomUnit cu =
+                    (com.corrodinggames.rts.game.units.custom.CustomUnit) ou;
+            sb.append(" afName=").append(ca.actionDef.name)
+                    .append(",afStr=").append(ca.actionDef.stringId)
+                    .append(",locked=").append(ca.actionDef.isLocked == null ? "-" : String.valueOf(ca.actionDef.isLocked.read(cu)))
+                    .append(",lockAlt=").append(ca.actionDef.isLockedAlt == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt.read(cu)))
+                    .append(",lockAlt2=").append(ca.actionDef.isLockedAlt2 == null ? "-" : String.valueOf(ca.actionDef.isLockedAlt2.read(cu)));
+        }
+        com.corrodinggames.rts.game.units.custom.price.UnitPrice p = act.getPrice();
+        sb.append(" blockEffect=")
+                .append(com.corrodinggames.rts.game.units.g.SpecialActionBlockEffect.a(ou, act.getActionId()))
+                .append(" priceOk=").append(p == null ? "-" : String.valueOf(p.b(ou)));
+        if (p != null) {
+            sb.append(" credits=").append(p.b).append(",c=").append((int) p.c).append(",d=").append((int) p.d)
+                    .append(",e=").append((int) p.e).append(",f=").append((int) p.f)
+                    .append(",k=").append(p.k == null ? "null" : String.valueOf(p.k.b.size))
+                    .append(",stored=").append(p.k == null ? "-"
+                            : String.valueOf(com.corrodinggames.rts.game.units.custom.condition.StoredResources.b(p.k, ou)));
+        }
+        sb.append(" builderEnergy=").append((int) ou.currentEnergy)
+                .append(" teamCredits=").append((int) ou.team.credits);
+        io.github.rwx.probe.RwxFullProbe.out(sb.toString());
     }
 
     // RWX: RWX_AI_STATS=1 时统计 AI 建筑选择分布（默认零开销）；RWX_AI_LEGACY=1 回退旧 0.05 平权重行为

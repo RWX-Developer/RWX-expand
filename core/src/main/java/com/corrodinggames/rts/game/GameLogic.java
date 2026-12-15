@@ -187,34 +187,8 @@ public class GameLogic extends GameEngine {
 
     /* JADX INFO: renamed from: W */
     GameObjectArrayList renderList;
-    // RWX：同局 A/B —— 跨轮比大小全是噪声（兵数每轮都不同）。
-    // 这里每 300 帧切一次模式，渲染段每 600 帧输出一行，正好一行属于一个模式。
-    private static long rwxABFrames;
-    public static boolean rwxABSkipNoop;
-    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean> RWX_NOOP_C = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static boolean rwxNoopC(com.corrodinggames.rts.gameFramework.GameObject rwxObj) {
-        Class<?> rwxCls = rwxObj.getClass();
-        Boolean rwxHit = RWX_NOOP_C.get(rwxCls);
-        if (rwxHit != null) {
-            return rwxHit.booleanValue();
-        }
-        Class<?> rwxDecl = rwxCls;
-        while (rwxDecl != null) {
-            try {
-                rwxDecl.getDeclaredMethod("c", float.class);
-                break;
-            } catch (NoSuchMethodException rwxMiss) {
-                rwxDecl = rwxDecl.getSuperclass();
-            } catch (Throwable rwxErr) {
-                rwxDecl = null;
-            }
-        }
-        boolean rwxNoop = rwxDecl != null
-                && rwxDecl.getName().equals("com.corrodinggames.rts.game.units.BaseUnit");
-        RWX_NOOP_C.put(rwxCls, Boolean.valueOf(rwxNoop));
-        return rwxNoop;
-    }
+    /** RWX：渲染线程逐帧收集用的快照缓冲，复用避免每帧 new 一次；按需扩容。 */
+    private GameObject[] rwxDrawSnapshot = new GameObject[0];
 
     /* JADX INFO: renamed from: X */
     GameObjectArrayList renderListBuffer;
@@ -1682,16 +1656,19 @@ public class GameLogic extends GameEngine {
         // 取 size 与数组长度的较小者：正常恒有 size<=length（add 会先扩容），
         // 竞态下若抓到旧引用而 size 已变大，也不会用旧数组越界访问。
         int pendingCount = Math.min(size2, pendingArray.length);
-        ListOperationEntry[] pendingSnapshot = new ListOperationEntry[pendingCount];
-        for (int i2 = 0; i2 < pendingCount; i2++) {
-            pendingSnapshot[i2] = (ListOperationEntry) pendingArray[i2];
-        }
-        for (int i2 = 0; i2 < pendingSnapshot.length; i2++) {
-            ListOperationEntry listOperationEntry = pendingSnapshot[i2];
-            if (listOperationEntry != null && listOperationEntry.operation == ListOperation.add) {
-                GameObject gameObject2 = (GameObject) listOperationEntry.value;
-                if (gameObject2 != null && !gameObject2.isDestroyed && (!(gameObject2 instanceof BaseUnit) || !((BaseUnit) gameObject2).isTransferUnavailable())) {
-                    gameObject2.update(f);
+        // RWX：绝大多数 tick 没有待处理增删（pendingCount==0），原来也会 new 一个零长数组。
+        if (pendingCount > 0) {
+            ListOperationEntry[] pendingSnapshot = new ListOperationEntry[pendingCount];
+            for (int i2 = 0; i2 < pendingCount; i2++) {
+                pendingSnapshot[i2] = (ListOperationEntry) pendingArray[i2];
+            }
+            for (int i2 = 0; i2 < pendingSnapshot.length; i2++) {
+                ListOperationEntry listOperationEntry = pendingSnapshot[i2];
+                if (listOperationEntry != null && listOperationEntry.operation == ListOperation.add) {
+                    GameObject gameObject2 = (GameObject) listOperationEntry.value;
+                    if (gameObject2 != null && !gameObject2.isDestroyed && (!(gameObject2 instanceof BaseUnit) || !((BaseUnit) gameObject2).isTransferUnavailable())) {
+                        gameObject2.update(f);
+                    }
                 }
             }
         }
@@ -1989,10 +1966,7 @@ public class GameLogic extends GameEngine {
         To view partially-correct code enable 'Show inconsistent code' option in preferences
     */
 
-    public void drawGame(float float2) {        // RWX：A/B 相位（300 帧一换，600 帧一输出刚好一行一个模式）
-        rwxABFrames++;
-        rwxABSkipNoop = false; // A/B 实测：台架 2.67→2.64 µs/obj、真实存档 0.37→0.39 ms，均在噪声内，默认关闭
-        io.github.rwx.probe.RwxPerf.uMode = rwxABSkipNoop ? "B_skip" : "A_base";
+    public void drawGame(float float2) {
         if (this.hasLoadedLevel) {
             this.performanceProfiler.a(ProfilerSection.update_game_shouldDraw);
             this.renderListBuffer.b();
@@ -2011,11 +1985,15 @@ public class GameLogic extends GameEngine {
             int var5 = BaseUnit.fastGameObjectList.size();
             GameObject[] rwxArr = var4;
             int rwxCount = Math.min(var5, var4.length);
-            GameObject[] rwxSnapshot = new GameObject[rwxCount];
+            if (this.rwxDrawSnapshot.length < rwxCount) {
+                this.rwxDrawSnapshot = new GameObject[Math.max(rwxCount, this.rwxDrawSnapshot.length * 2)];
+            }
+            GameObject[] rwxSnapshot = this.rwxDrawSnapshot;
+            // 只遍历前 rwxCount 个槽位；快照之后的内容不需要清空。
             for (int rwxI = 0; rwxI < rwxCount; rwxI++) {
                 rwxSnapshot[rwxI] = rwxArr[rwxI];
             }
-            for (int var6 = 0; var6 < rwxSnapshot.length; var6++) {
+            for (int var6 = 0; var6 < rwxCount; var6++) {
                 GameObject var7 = rwxSnapshot[var6];
                 if (var7 == null) {
                     continue;
@@ -2196,8 +2174,7 @@ public class GameLogic extends GameEngine {
                 io.github.rwx.probe.RwxPerf.rendSection(io.github.rwx.probe.RwxPerf.RD_EDRAW);
             for (int var21 = 0; var21 < var15; var21++) {
                     GameObject var28 = var14[var21];
-                    if (var28.drawLayer != 0 && var28.drawLayer != 10
-                            && !(rwxABSkipNoop && rwxNoopC(var28))) {
+                    if (var28.drawLayer != 0 && var28.drawLayer != 10) {
                         var28.c(float2);
                     }
                 }

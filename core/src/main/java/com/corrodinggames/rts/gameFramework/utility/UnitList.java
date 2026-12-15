@@ -323,7 +323,13 @@ public final class UnitList extends AbstractList<BaseUnit> implements Serializab
         }
         BaseUnit baseUnit2 = baseUnitArr[i];
         baseUnitArr[i] = baseUnit;
+        this.modCount++;
         return baseUnit2;
+    }
+
+    /** RWX：外部只读访问增删版本号，供「同一 tick 全场查询缓存」判过期（AbstractList.modCount 是 protected）。 */
+    public int rwxModCount() {
+        return this.modCount;
     }
 
     @Override // java.util.AbstractCollection, java.util.Collection, java.util.List

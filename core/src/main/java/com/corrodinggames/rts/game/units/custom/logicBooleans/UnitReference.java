@@ -666,6 +666,30 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
 
     /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/game/units/custom/logicBooleans/UnitReference$FirstUnitReference.class */
     public static class FirstUnitReference extends UnitReference {
+        /**
+         * RWX：全场单位表查询的「同类合批」缓存。
+         *
+         * <p>模组的 Rank/死亡事件模板里，许多单位会在同一 tick 内反复调用
+         * {@code globalSearchForFirstUnit(withTag='战场等级指示器')} 之类的查询；
+         * 每条查询原本都要 O(N) 扫一遍全场单位表，2000 单位交火时是 O(N²)。
+         *
+         * <p>同一 tick 内，同（tag 对象、relation、询问方队伍、incompleteBuildings）
+         * 的查询结果只取决于全局单位表；列表未增删（{@code UnitList#modCount}）时
+         * 直接复用第一次扫描留下的「前两个匹配单位」：
+         * 第一个不是询问者自己就返回第一个，否则返回第二个——与原逻辑逐条等价
+         * （原逻辑跳过 {@code orderableUnit == baseUnit}）。
+         */
+        private static final int RWX_CACHE_MAX = 32;
+        private static long rwxCacheTick = Long.MIN_VALUE;
+        private static int rwxCacheMod = -1;
+        private static int rwxCacheCount = 0;
+        private static final AnimationTag[] rwxCacheTag = new AnimationTag[RWX_CACHE_MAX];
+        private static final TeamRelation[] rwxCacheRelation = new TeamRelation[RWX_CACHE_MAX];
+        private static final PlayerTeam[] rwxCacheTeam = new PlayerTeam[RWX_CACHE_MAX];
+        private static final boolean[] rwxCacheIncomplete = new boolean[RWX_CACHE_MAX];
+        private static final BaseUnit[] rwxCacheFirst = new BaseUnit[RWX_CACHE_MAX];
+        private static final BaseUnit[] rwxCacheSecond = new BaseUnit[RWX_CACHE_MAX];
+
         public AnimationTag _withTag;
         public TeamRelation relation = TeamRelation.any;
 
@@ -705,18 +729,54 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
 
         @Override // com.corrodinggames.rts.game.units.custom.logicBooleans.UnitReference
         public BaseUnit getSingleRaw(OrderableUnit orderableUnit) {
+            GameEngine ge = GameEngine.getInstance();
+            long tick = ge == null ? -1L : ge.currentTick;
+            int mod = BaseUnit.bE.rwxModCount();
+            if (tick != rwxCacheTick || mod != rwxCacheMod) {
+                rwxCacheTick = tick;
+                rwxCacheMod = mod;
+                rwxCacheCount = 0;
+            }
+            PlayerTeam team = this.relation == TeamRelation.any ? null : orderableUnit.team;
+            for (int i = 0; i < rwxCacheCount; i++) {
+                if (rwxCacheTag[i] == this._withTag
+                        && rwxCacheRelation[i] == this.relation
+                        && rwxCacheTeam[i] == team
+                        && rwxCacheIncomplete[i] == this.incompleteBuildings) {
+                    BaseUnit first = rwxCacheFirst[i];
+                    return first != orderableUnit ? first : rwxCacheSecond[i];
+                }
+            }
+            BaseUnit first = null;
+            BaseUnit second = null;
             BaseUnit[] baseUnitArrA = BaseUnit.bE.a();
             int size = BaseUnit.bE.size();
             for (int i = 0; i < size; i++) {
                 BaseUnit baseUnit = baseUnitArrA[i];
-                if ((this.relation == TeamRelation.any || orderableUnit.team.a(this.relation, baseUnit.team)) && orderableUnit != baseUnit) {
+                if (baseUnit != null
+                        && (this.relation == TeamRelation.any || orderableUnit.team.a(this.relation, baseUnit.team))
+                        && (baseUnit.buildProgress >= 1.0f || this.incompleteBuildings)) {
                     AnimationSet unitCombatAnimation = baseUnit.getTags();
-                    if ((this._withTag == null || (unitCombatAnimation != null && AnimationTag.a(this._withTag, unitCombatAnimation))) && (baseUnit.buildProgress >= 1.0f || this.incompleteBuildings)) {
-                        return baseUnit;
+                    if (this._withTag == null || (unitCombatAnimation != null && AnimationTag.a(this._withTag, unitCombatAnimation))) {
+                        if (first == null) {
+                            first = baseUnit;
+                        } else {
+                            second = baseUnit;
+                            break;
+                        }
                     }
                 }
             }
-            return null;
+            if (rwxCacheCount < RWX_CACHE_MAX) {
+                int slot = rwxCacheCount++;
+                rwxCacheTag[slot] = this._withTag;
+                rwxCacheRelation[slot] = this.relation;
+                rwxCacheTeam[slot] = team;
+                rwxCacheIncomplete[slot] = this.incompleteBuildings;
+                rwxCacheFirst[slot] = first;
+                rwxCacheSecond[slot] = second;
+            }
+            return first != orderableUnit ? first : second;
         }
     }
 
