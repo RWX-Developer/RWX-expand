@@ -3,21 +3,11 @@ package io.github.rwx.probe;
 import com.corrodinggames.rts.gameFramework.GameEngine;
 
 /**
- * RWX 帧剖析器。默认关闭，RWX_PROF=1 开启。
- * 逻辑线程每 600 tick、渲染线程每 600 帧各写一行 avg/max 毫秒到 rwx.log。
+ * RWX 帧剖析器。默认开启；要关用 RWX_PROF=0（环境变量或 rwx-flags.txt）。
+ * 逻辑线程每 600 tick、渲染线程每 600 帧各写一行 avg/max 毫秒到 logs/rwx-prof.log。
  * 两条线程分开计数，互不干扰。开销：每段两次 nanoTime，可忽略。
  */
 public final class RwxPerf {
-
-    private static String trimmedEnv(String name) {
-        String v = System.getenv(name);
-        return v == null ? "" : v.trim();
-    }
-
-    static boolean isEnv0(String name) {
-        String v = System.getenv(name);
-        return v != null && "0".equals(v.trim());
-    }
 
     // RWX：桌面客户端里 GameEngine.log 走 System.err，用 start 启动就没人收集；
     // 剖析行额外落一份到 logs/rwx-prof.log（工作目录相对路径，即整合包目录）。
@@ -122,15 +112,19 @@ public final class RwxPerf {
             "uBase", "uMove", "uTarget", "uCollQ", "uApply", "uPath", "uState", "uToward",
             "uMigrate", "uWatch"};
 
-    // RWX：剖析默认开启（老师双击 RWX.exe 时没有环境变量，上一局数据就是这么丢的）；
-    // 关掉用 RWX_PROF=0。每 600 tick/帧各写一行到 logs\rwx-prof.log，尖峰帧多一行，量很小。
-    // RWX：修正默认值（第八轮写反了）：launch.bat 的约定是「RWX_PROF=1 才剖析」，
-// 但旧写法 ON = !isEnv0(...) 让不设环境变量的玩家也一路记账：
-// 每帧 now()/mark()/aiHit()、超 50ms 的尖峰行做 ~20 次 String.format + MXBean
-// 遍历 + synchronized 文件 flush。实测（bench 4000 单位 A/B）平均帧时看不出
-// 差别（16.3 vs 18.6ms，两局不同世界、噪声内），但这是白送的成本，且尖峰
-// 写盘落在最不该写盘的帧上。现在与环境变量约定一致：默认关。
-private static boolean ON = "1".equals(trimmedEnv("RWX_PROF")) || RwxFlags.isOn("RWX_PROF");
+    // RWX：剖析默认开启（用户双击启动时没有环境变量，之前必须手动设 RWX_PROF=1 才有数据）；
+    // 关掉用 RWX_PROF=0（环境变量或 rwx-flags.txt）。每 600 tick/帧各写一行到 logs\rwx-prof.log，
+    // 尖峰帧多一行，量很小；逐事件调试行平时都有条数上限/限流，不会刷屏。
+    private static boolean rwxProfDisabledByFlag() {
+        String v = RwxFlags.resolve("RWX_PROF", "RWX_PROF");
+        if (v == null) {
+            return false;
+        }
+        v = v.trim();
+        return "0".equals(v) || "false".equalsIgnoreCase(v);
+    }
+
+    private static boolean ON = !rwxProfDisabledByFlag();
 // 安卓：环境变量设不了，只能靠 rwx-flags.txt。而本类可能在容器（Koin）就绪前就被加载，
 // 那时读不到存储根 → ON 被定死为 false。所以允许在头几帧重新判定一次，并打一行自证日志。
 private static boolean onResolved;
@@ -413,21 +407,20 @@ private static boolean onResolved;
     public static String uMode = "A_base";
     public static int renderObjects;
 
-    /** 迟到的开关判定：容器起来后再读一次 flags 文件，并把结论打一行日志自证。 */
+    /** 迟到的开关判定：容器起来后再读一次 flags 文件。默认开，只有明确写 0/false 才关。 */
     private static void refreshOn() {
         if (onResolved) {
             return;
         }
         String flagPath = RwxFlags.loadedFrom();
-        if (RwxFlags.isOn("RWX_PROF") && !ON) {
-            ON = true;
-            GameEngine.log("RWX_FLAGS: profiling ON from " + flagPath);
-        }
         if (flagPath != null) {
-            onResolved = true;
-            if (!ON) {
-                GameEngine.log("RWX_FLAGS: read " + flagPath + " but RWX_PROF is not 1 (profiling stays off)");
+            boolean wantOn = !rwxProfDisabledByFlag();
+            if (wantOn != ON) {
+                ON = wantOn;
+                GameEngine.log("RWX_FLAGS: profiling " + (ON ? "ON" : "OFF") + " from " + flagPath
+                        + " (RWX_PROF=" + RwxFlags.resolve("RWX_PROF", "RWX_PROF") + ")");
             }
+            onResolved = true;
         }
     }
 
