@@ -130,6 +130,10 @@ public class CommandController {
     }
 
     /* JADX INFO: renamed from: c */
+    // RWX：单条命令慢执行诊断限流。
+    private static int rwxCmdSlowLogs = 0;
+    private static long rwxCmdSlowBucket = -3000L;
+
     public void executeAllCommands() throws IOException {
         GameEngine gameEngine = GameEngine.getInstance();
         logRateLimitCounter = 0;
@@ -158,7 +162,23 @@ public class CommandController {
                 continue;
             }
             gameEngine.replayEngine.a(command, i);
+            long rwxCmdT = System.nanoTime();
             command.executeCommand();
+            long rwxCmdNs = System.nanoTime() - rwxCmdT;
+            if (rwxCmdNs > 8000000L) {
+                if (i < rwxCmdSlowBucket || i >= rwxCmdSlowBucket + 3000L) {
+                    rwxCmdSlowBucket = i;
+                    rwxCmdSlowLogs = 0;
+                }
+                if (rwxCmdSlowLogs++ < 40) {
+                    io.github.rwx.probe.RwxPerf.out("RWX_CMD_SLOW tick=" + i
+                            + " ms=" + String.format("%.1f", rwxCmdNs / 1e6)
+                            + " cmd=" + command.getClass().getSimpleName()
+                            + " action=" + (command.actionId == null ? "-" : command.actionId.getId())
+                            + " units=" + (command.selectedUnits == null ? 0 : command.selectedUnits.size())
+                            + " pending=" + this.pendingCommands.size());
+                }
+            }
             i2++;
         }
         this.pendingCommands.clear();

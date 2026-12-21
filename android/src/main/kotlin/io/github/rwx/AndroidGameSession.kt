@@ -261,11 +261,15 @@ internal class AndroidGameSession(
             setGameVisible(true, viewport, uiOverlay = true)
         }
         synchronized(gameLock) {
+            // RWX：帧内分段计时（RwxFullProbe.framePhase 槽位：0 pre / 1 acq / 2 loop / 3 drain / 4 end / 5 submit / 7 update）。
+            val rwxT0 = System.nanoTime()
             lastViewport = viewport
             val engine = ensureStarted(viewport)
             applyViewport(engine, viewport)
             loadPendingMap(engine)
             ensureOverlayZOrder()
+            val rwxT1 = System.nanoTime()
+            RwxFullProbe.framePhase(0, rwxT1 - rwxT0)
 
             val presenter = framePresenter
             val androidGraphics = graphicsEngine
@@ -289,6 +293,8 @@ internal class AndroidGameSession(
                 runGameLoop(engine, deltaSeconds, skipDraw = true)
                 return
             }
+            val rwxT2 = System.nanoTime()
+            RwxFullProbe.framePhase(1, rwxT2 - rwxT1)
             var submitFrame = false
             try {
                 androidGraphics.beginFrame(frame.graphics, engine.screenWidth.toInt(), engine.screenHeight.toInt())
@@ -297,21 +303,32 @@ internal class AndroidGameSession(
                 } else {
                     runGameLoop(engine, deltaSeconds)
                 }
+                val rwxT3 = System.nanoTime()
+                RwxFullProbe.framePhase(2, rwxT3 - rwxT2)
                 if (drainVisibleLayerBuffers && engine.hasLoadedLevel) {
-                    TileMap.layerBufferManager.renderVisiblePendingRedrawsNow()
+                    // RWX：后台/恢复背景帧的 drain 改为有时间预算（4ms），避免一帧内把全部可见格
+                    // 同步整格重建；isReadyForDisplay 只等 needsRedraw，不要求淡出格立刻完成。
+                    TileMap.layerBufferManager.renderVisiblePendingRedraws(4)
                 }
+                val rwxT4 = System.nanoTime()
+                RwxFullProbe.framePhase(3, rwxT4 - rwxT3)
                 androidGraphics.endFrame()
+                val rwxT5 = System.nanoTime()
+                RwxFullProbe.framePhase(4, rwxT5 - rwxT4)
                 submitFrame = true
             } finally {
+                val rwxSubT = System.nanoTime()
                 if (submitFrame) {
                     frame.submit()
                 } else {
                     frame.cancel()
                 }
+                RwxFullProbe.framePhase(5, System.nanoTime() - rwxSubT)
             }
             if (pausedForResumeBackground) {
                 resumeBackgroundFrameReady = true
             }
+            RwxFullProbe.framePhase(7, System.nanoTime() - rwxT0)
         }
     }
 

@@ -1,11 +1,5 @@
 package io.github.rwx.ui.component
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -53,7 +47,6 @@ fun AppDialog(state: DialogUiState, enableAnimations: Boolean = true, onAction: 
     val focusRequester = remember { FocusRequester() }
     val inputFocusRequester = remember { FocusRequester() }
     val palette = LocalColorScheme.current.palette
-    val appear = remember(state.revision) { MutableTransitionState(false).apply { targetState = true } }
     fun dispatch(action: DialogUiAction) {
         if (submitted) return
         if (action is DialogUiAction.PressInfoRow || action is DialogUiAction.ChooseInput) {
@@ -90,11 +83,11 @@ fun AppDialog(state: DialogUiState, enableAnimations: Boolean = true, onAction: 
                 }.focusable(),
             contentAlignment = Alignment.Center,
         ) {
-            AnimatedVisibility(
-                appear,
-                enter = if (enableAnimations) scaleIn() + fadeIn() else EnterTransition.None,
-                exit = ExitTransition.None,
-            ) {
+            // RWX：这里去掉 AnimatedVisibility(scaleIn()+fadeIn()) 包装。
+            // 在 Compose Multiplatform 1.12.1 的 Android Dialog 窗口里，scaleIn 产生的
+            // graphicsLayer 会让子树命中测试失效：根节点能收到 Press/Release，但按钮/输入框/
+            // 图标全部收不到事件（实测键盘 Enter 可触发、触摸点击完全不响应，导入模组弹窗
+            // 因此无法使用）。去掉缩放动画后命中恢复正常。
             Surface(
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().heightIn(max = maxHeight),
                 shape = RoundedCornerShape(Corners.lg),
@@ -173,7 +166,6 @@ fun AppDialog(state: DialogUiState, enableAnimations: Boolean = true, onAction: 
                     }
                     }
                 }
-            }
             // BoxWithConstraints subcomposes its fields during measurement. Requesting focus in
             // the parent Dialog effect can run before the input's FocusRequester is attached.
             LaunchedEffect(state.revision, state.isChoosingInput, state.textInput?.valueRevision) {

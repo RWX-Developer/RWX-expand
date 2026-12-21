@@ -263,6 +263,21 @@ public final class LayerBufferManager {
         layerBufferCell.needsRedraw = true;
     }
 
+    // RWX：地图重绘预算与诊断。
+    // - 雾淡出触发的整格重绘（每格一次全层地形重建，实测 5~10ms）原来在同一帧把满足
+    //   fadeFrameCount 阈值的所有可见格一起重画（最多 10+ 格 → map=56~80ms 尖峰）。
+    //   现在每帧给淡出重绘一个时间预算（默认 4ms），超出的格保留 enableSmoothFade 下一帧继续。
+    // - 诊断：map 段慢时输出一格一行 RWX_MAP_REDRAW，便于对照。
+    private static final int RWX_MAP_FADE_BUDGET_MS = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_MAP_FADE_BUDGET_MS", "rwx.mapFadeBudgetMs", 4, 0, 100);
+    private static final long RWX_MAP_FADE_BUDGET_NS = RWX_MAP_FADE_BUDGET_MS * 1000000L;
+    private static final int RWX_MAP_REDRAW_LOG_MS = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_MAP_REDRAW_LOG_MS", "rwx.mapRedrawLogMs", 8, 0, 1000);
+    private static int rwxMapRedrawLogs = 0;
+    private static long rwxMapRedrawLogBucket = -3000L;
+    private transient long rwxFadeRedrawNs;
+    private transient int rwxFadeRedraws;
+
     private void invalidateCell(LayerBufferCell layerBufferCell, boolean smoothFade) {
         if (smoothFade) {
             layerBufferCell.enableSmoothFade = true;
@@ -791,7 +806,9 @@ public final class LayerBufferManager {
                     return true;
                 }
                 if (!layerBufferCell.screenDstRect.a()) {
-                    if (layerBufferCell.needsRedraw || layerBufferCell.enableSmoothFade) {
+                    // RWX：只有 needsRedraw（内容为空/过期必须重画）才算“还没准备好”；
+                    // enableSmoothFade 只是雾淡出过渡，旧贴图仍可显示，交给 setRenderScale 预算内重画。
+                    if (layerBufferCell.needsRedraw) {
                         return true;
                     }
                 }
@@ -830,7 +847,10 @@ public final class LayerBufferManager {
                     if (layerBufferCell == null || (visibleOnly && layerBufferCell.screenDstRect.a())) {
                         continue;
                     }
-                    if (!layerBufferCell.needsRedraw && !layerBufferCell.enableSmoothFade) {
+                    // RWX：Android 的 drain 每帧把所有 enableSmoothFade 的可见格也整格重建，
+                    // 既把柔和雾淡出直接掐断，又在 RD_MAP 计时之外造成每帧 10~30ms 整格重绘。
+                    // 这里只处理真正必须重画（needsRedraw）的格；淡出重画由 setRenderScale 预算控制。
+                    if (!layerBufferCell.needsRedraw) {
                         continue;
                     }
                     if (renderedCount > 0 && System.nanoTime() >= deadlineNanos) {
@@ -998,6 +1018,14 @@ public final class LayerBufferManager {
         this.copyBlitPaint.d(z3);
         this.copyBlitPaint.b(z3);
         boolean z4 = false;
+        // RWX：淡出重绘预算（见字段注释）。
+        long rwxRedrawStartNs = System.nanoTime();
+        long rwxRedrawCostNs = 0L;
+        int rwxRedrawNeeds = 0;
+        int rwxRedrawFade = 0;
+        int rwxRedrawCellNsMax = 0;
+        this.rwxFadeRedraws = 0;
+        this.rwxFadeRedrawNs = 0L;
         for (int i3 = 0; i3 < this.gridCellsPerAxis; i3++) {
             try {
                 for (int i4 = 0; i4 < this.gridCellsPerAxis; i4++) {
@@ -1034,9 +1062,11 @@ public final class LayerBufferManager {
                         if (!layerBufferCell.screenDstRect.a()) {
                             boolean z5 = false;
                             boolean z6 = true;
+                            boolean rwxFadeTriggered = false;
                             if (layerBufferCell.needsRedraw) {
                                 z5 = true;
                                 z6 = false;
+                                rwxRedrawNeeds++;
                             }
                             if (layerBufferCell.enableSmoothFade) {
                                 int i9 = 10;
@@ -1047,9 +1077,14 @@ public final class LayerBufferManager {
                                     i9 += 2;
                                 }
                                 if (layerBufferCell.fadeFrameCount > i9) {
-                                    layerBufferCell.fadeFrameCount = 0;
-                                    z5 = true;
-                                    i2++;
+                                    // RWX：本帧已完成的重绘耗时超过预算就推迟到下一帧（fadeFrameCount
+                                    // 保持超阈值，下一帧优先被处理），避免多格同帧重建造成几十 ms 尖峰。
+                                    if (RWX_MAP_FADE_BUDGET_MS <= 0 || rwxRedrawCostNs < RWX_MAP_FADE_BUDGET_NS) {
+                                        layerBufferCell.fadeFrameCount = 0;
+                                        z5 = true;
+                                        i2++;
+                                        rwxFadeTriggered = true;
+                                    }
                                 }
                             }
                             if (z5) {
@@ -1122,7 +1157,18 @@ public final class LayerBufferManager {
                                         z4 = true;
                                     }
                                     gameEngine.renderGraphicsEngine.i();
+                                    long rwxRcT = System.nanoTime();
                                     renderCell(i3, i4);
+                                    long rwxRcNs = System.nanoTime() - rwxRcT;
+                                    rwxRedrawCostNs += rwxRcNs;
+                                    if (rwxRcNs > rwxRedrawCellNsMax) {
+                                        rwxRedrawCellNsMax = (int) rwxRcNs;
+                                    }
+                                    if (rwxFadeTriggered) {
+                                        rwxRedrawFade++;
+                                        this.rwxFadeRedraws++;
+                                        this.rwxFadeRedrawNs += rwxRcNs;
+                                    }
                                     gameEngine.renderGraphicsEngine.j();
                                     if (TileMap.fogProfilingEnabled) {
                                         PerformanceProfiler.a("re-drawTile", jA);
@@ -1162,6 +1208,25 @@ public final class LayerBufferManager {
         }
         if (!z) {
             this.useFogBlitComposite = false;
+        }
+        if (RWX_MAP_REDRAW_LOG_MS > 0 && (rwxRedrawNeeds > 0 || rwxRedrawFade > 0)) {
+            long rwxTotalNs = System.nanoTime() - rwxRedrawStartNs;
+            if (rwxTotalNs >= RWX_MAP_REDRAW_LOG_MS * 1000000L) {
+                long nowTick = gameEngine.currentTick;
+                if (nowTick < rwxMapRedrawLogBucket || nowTick >= rwxMapRedrawLogBucket + 3000L) {
+                    rwxMapRedrawLogBucket = nowTick;
+                    rwxMapRedrawLogs = 0;
+                }
+                if (rwxMapRedrawLogs++ < 40) {
+                    io.github.rwx.probe.RwxPerf.out("RWX_MAP_REDRAW tick=" + nowTick
+                            + " cells=" + (rwxRedrawNeeds + rwxRedrawFade)
+                            + " needs=" + rwxRedrawNeeds
+                            + " fade=" + rwxRedrawFade
+                            + " ms=" + String.format("%.1f", rwxTotalNs / 1e6)
+                            + " cellMax=" + String.format("%.1f", rwxRedrawCellNsMax / 1e6)
+                            + " budgetMs=" + RWX_MAP_FADE_BUDGET_MS);
+                }
+            }
         }
     }
 }

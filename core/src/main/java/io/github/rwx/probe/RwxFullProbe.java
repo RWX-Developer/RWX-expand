@@ -257,7 +257,8 @@ public final class RwxFullProbe {
                     || f.endNs - f.lastSpikeOutNs >= cooldownNs;
             if (due) {
                 out(new StringBuilder("RWX_FULL_SPIKE reason=").append(safe(reason))
-                        .append(metrics(f)).append(topSections(f)).toString());
+                        .append(metrics(f)).append(topSections(f))
+                        .append(phasesString(false)).toString());
                 f.lastSpikeOutNs = f.endNs;
             }
         }
@@ -270,7 +271,8 @@ public final class RwxFullProbe {
                     .append(" gapAvg=").append(ms(f.winGapNs / f.frames))
                     .append(" gapMax=").append(ms(f.maxGapNs))
                     .append(" spikes=").append(f.winSpikes)
-                    .append(metrics(f)).append(topSections(f)).toString());
+                    .append(metrics(f)).append(topSections(f))
+                    .append(phasesString(true)).toString());
             f.frames = 0;
             f.winLogicNs = 0L;
             f.winRenderNs = 0L;
@@ -319,6 +321,11 @@ public final class RwxFullProbe {
                 + " detail=" + safe(detail)
                 + " thread=" + Thread.currentThread().getName()
                 + " tick=" + f.tick);
+        // RWX：RwxLog 现在按 32KB/200ms 缓冲落盘，生命周期事件（暂停/切后台）时强制刷盘。
+        try {
+            io.github.rwx.log.RwxLog.flushAll();
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void setRenderBackend(String backend, int textures) {
@@ -364,6 +371,57 @@ public final class RwxFullProbe {
         }
         Frame f = FRAME.get();
         f.inputEvents += Math.max(0, events);
+    }
+
+    // RWX：Android 帧内分段计时（updateFrame 各阶段 + present）。gap 里包含这些阶段，
+    // 单看 logic/render 无法定位掉帧来源；这里按窗口累计平均/最大，随 RWX_FULL_SUM 输出。
+    private static final String[] PHASE_NAMES = {
+            "pre", "acq", "loop", "drain", "end", "submit", "present", "update"
+    };
+    private static final long[] PHASE_WIN = new long[PHASE_NAMES.length];
+    private static final long[] PHASE_MAX = new long[PHASE_NAMES.length];
+    private static final long[] PHASE_LAST = new long[PHASE_NAMES.length];
+    private static final int[] PHASE_N = new int[PHASE_NAMES.length];
+    private static final Object PHASE_LOCK = new Object();
+
+    public static void framePhase(int slot, long ns) {
+        if (!enabled() || slot < 0 || slot >= PHASE_NAMES.length || ns < 0L) {
+            return;
+        }
+        synchronized (PHASE_LOCK) {
+            PHASE_WIN[slot] += ns;
+            if (ns > PHASE_MAX[slot]) {
+                PHASE_MAX[slot] = ns;
+            }
+            PHASE_LAST[slot] = ns;
+            PHASE_N[slot]++;
+        }
+    }
+
+    private static String phasesString(boolean avg) {
+        StringBuilder sb = new StringBuilder(" phases=");
+        synchronized (PHASE_LOCK) {
+            for (int i = 0; i < PHASE_NAMES.length; i++) {
+                if (i > 0) {
+                    sb.append('|');
+                }
+                sb.append(PHASE_NAMES[i]).append('=');
+                if (avg) {
+                    int n = PHASE_N[i];
+                    sb.append(ms(n > 0 ? PHASE_WIN[i] / n : 0L)).append('/').append(ms(PHASE_MAX[i]));
+                } else {
+                    sb.append(ms(PHASE_LAST[i]));
+                }
+            }
+            if (avg) {
+                for (int i = 0; i < PHASE_NAMES.length; i++) {
+                    PHASE_WIN[i] = 0L;
+                    PHASE_MAX[i] = 0L;
+                    PHASE_N[i] = 0;
+                }
+            }
+        }
+        return sb.toString();
     }
 
     private static String metrics(Frame f) {

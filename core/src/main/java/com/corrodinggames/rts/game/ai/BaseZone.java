@@ -552,6 +552,11 @@ public class BaseZone extends AIStrategyNode {
     private long rwxBuilderCanBTick = -1L;
     private BaseUnit rwxBuilderCanBFor = null;
     private final HashSet rwxBuilderCanBSet = new HashSet();
+    /** RWX：rwxBuilderBuildables 产出的「类型 → 代表动作」映射（按 tick+builder 复用）。 */
+    private final java.util.HashMap rwxBuilderActionMap = new java.util.HashMap();
+    /** RWX：rwxRefreshBuildableSet 单趟扫描用的临时表（复用，避免每 tick 分配）。 */
+    private final java.util.HashMap rwxRefreshChosen = new java.util.HashMap();
+    private final java.util.HashSet rwxRefreshSatisfied = new java.util.HashSet();
 
     public boolean canBuild(UnitType unitType) {
         GameEngine gameEngine = GameEngine.getInstance();
@@ -603,9 +608,19 @@ public class BaseZone extends AIStrategyNode {
             if (actions == null) {
                 continue;
             }
+            // RWX：单趟扫描动作表。旧实现对外层每个动作的类型都调一次 canUseActionForUnitType(t, true)，
+            // 后者内部的 findActionForUnitType 又从头扫整张表并对命中动作调 b()/canAfford()，
+            // 是 O(动作数²) —— 实测 GBB 10~24ms 的主要来源。这里逐型复现其语义：
+            // 代表动作 = 第一个 b&&canAfford 的动作，否则最后一个匹配的动作；
+            // 入集条件 = 代表动作 !isNotAvailable && b。
+            java.util.HashMap rwxChosen = this.rwxRefreshChosen;
+            java.util.HashSet rwxSat = this.rwxRefreshSatisfied;
+            rwxChosen.clear();
+            rwxSat.clear();
             boolean contributed = false;
-            for (Object o : actions) {
-                AbstractUnitAction action = (AbstractUnitAction) o;
+            int rwxActN = actions.size();
+            for (int rwxAi = 0; rwxAi < rwxActN; rwxAi++) {
+                AbstractUnitAction action = (AbstractUnitAction) actions.get(rwxAi);
                 UnitType t = action.getAttachedUnitType();
                 // RWX：模组动作可用 aiConsiderSameAsBuilding 指定「AI 应当作建筑」的类型。
                 // 引擎原版 findActionForUnitTypeWithQueueSize(z=true) 会用它替换附着类型，
@@ -618,9 +633,46 @@ public class BaseZone extends AIStrategyNode {
                 if (t == null || this.rwxCanBSet.contains(t)) {
                     continue;
                 }
-                if (builder.canUseActionForUnitType(t, true)) {
-                    this.rwxCanBSet.add(t);
-                    contributed = true;
+                if (rwxSat.contains(t)) {
+                    // 已经有满足 b&&canAfford 的代表动作，保持第一个。
+                    continue;
+                }
+                boolean ok = false;
+                try {
+                    ok = action.b(builder) && action.canAfford(baseUnit, false);
+                } catch (Throwable ignored) {
+                    ok = false;
+                }
+                if (ok) {
+                    rwxSat.add(t);
+                }
+                rwxChosen.put(t, action);
+            }
+            if (!rwxChosen.isEmpty()) {
+                Object[] rwxKeys = rwxChosen.keySet().toArray();
+                for (int rwxK = 0; rwxK < rwxKeys.length; rwxK++) {
+                    UnitType t = (UnitType) rwxKeys[rwxK];
+                    AbstractUnitAction rwxPick = (AbstractUnitAction) rwxChosen.get(t);
+                    if (rwxPick == null) {
+                        continue;
+                    }
+                    boolean ok = rwxSat.contains(t);
+                    if (!ok) {
+                        try {
+                            ok = !rwxPick.isNotAvailable(builder) && rwxPick.b(baseUnit);
+                        } catch (Throwable ignored) {
+                            ok = false;
+                        }
+                    } else {
+                        try {
+                            ok = !rwxPick.isNotAvailable(builder);
+                        } catch (Throwable ignored) {
+                            ok = false;
+                        }
+                    }
+                    if (ok && this.rwxCanBSet.add(t)) {
+                        contributed = true;
+                    }
                 }
             }
             if (contributed) {
@@ -661,7 +713,8 @@ public class BaseZone extends AIStrategyNode {
                 // 这里逐型复现 findActionForUnitTypeWithQueueSize(t, -1, true) 的语义：
                 // 代表动作 = 第一个 b&&canAfford 的动作，否则最后一个匹配的动作；
                 // 再按 canUseActionForUnitType 的判据（!isNotAvailable && b）决定是否入集。
-                java.util.HashMap rwxChosen = new java.util.HashMap();
+                java.util.HashMap rwxChosen = this.rwxBuilderActionMap;
+                rwxChosen.clear();
                 java.util.HashSet rwxFrozen = new java.util.HashSet();
                 int rwxActionN = actions.size();
                 if (RWX_AI_GBB_PROBE) {
@@ -1161,7 +1214,7 @@ public class BaseZone extends AIStrategyNode {
                 //「评分说能买、实际下发时又说买不起」的错配。
                 if (f2 > rwxAffordableScore) {
                     long rwxPt = rwxGbbP ? System.nanoTime() : 0L;
-                    boolean rwxAffNow = rwxIsAffordableNow(rwxBuilder, unitType2);
+                    boolean rwxAffNow = rwxIsAffordableNowCached(rwxBuilder, unitType2, rwxTick);
                     if (rwxGbbP) rwxGbbNsAfford += System.nanoTime() - rwxPt;
                     if (rwxAffNow) {
                         rwxAffordableScore = f2;
@@ -1175,7 +1228,7 @@ public class BaseZone extends AIStrategyNode {
         boolean rwxFinalAff = true;
         if (unitType != null) {
             long rwxPt = rwxGbbP ? System.nanoTime() : 0L;
-            rwxFinalAff = rwxIsAffordableNow(rwxBuilder, unitType);
+            rwxFinalAff = rwxIsAffordableNowCached(rwxBuilder, unitType, rwxTick);
             if (rwxGbbP) rwxGbbNsAfford += System.nanoTime() - rwxPt;
         }
         if (unitType != null && !rwxFinalAff && rwxAffordableType != null) {
@@ -1205,7 +1258,7 @@ public class BaseZone extends AIStrategyNode {
                     + " [" + rwxNames + "]"
                     + " cand=" + rwxCandN + " pass=" + rwxPassN
                     + " pick=" + (unitType == null ? "-" : unitType.getUnitTypeDescriptionShort())
-                    + " aff=" + rwxIsAffordableNow(rwxBuilder, unitType)
+                    + " aff=" + rwxIsAffordableNowCached(rwxBuilder, unitType, rwxTick)
                     + " affAlt=" + (rwxAffordableType == null ? "-" : rwxAffordableType.getUnitTypeDescriptionShort()));
         }
         if (RWX_AI_STATS) {
@@ -2032,6 +2085,36 @@ public class BaseZone extends AIStrategyNode {
      * <p>{@code builder == null} 时返回 true 表示「不干预」：候选来自 zone 级并集时
      * 没有确定的建造者，此时无从判断，交给后续流程处理。
      */
+    /**
+     * RWX：带缓存的「现在买得起吗」。GBB 对每个候选都会调一次，旧实现每次都
+     * {@code findActionForUnitType} 从头扫动作表（O(动作数)）再算 b()/canAfford；
+     * 这里优先复用 {@link #rwxBuilderActionMap} 里本 tick 已扫好的代表动作。
+     */
+    private boolean rwxIsAffordableNowCached(BaseUnit builderUnit, UnitType type, long tick) {
+        if (builderUnit == null || type == null || !(builderUnit instanceof OrderableUnit)) {
+            return true;
+        }
+        if (this.rwxBuilderCanBTick == tick && this.rwxBuilderCanBFor == builderUnit) {
+            Object o = this.rwxBuilderActionMap.get(type);
+            if (o == null) {
+                return false;
+            }
+            AbstractUnitAction action = (AbstractUnitAction) o;
+            try {
+                if (action.isNotAvailable(builderUnit)) {
+                    return false;
+                }
+                if (!action.b(builderUnit)) {
+                    return false;
+                }
+                return action.canAfford(builderUnit, false);
+            } catch (Throwable ignored) {
+                return true;
+            }
+        }
+        return rwxIsAffordableNow(builderUnit, type);
+    }
+
     private static boolean rwxIsAffordableNow(BaseUnit builderUnit, UnitType type) {
         if (builderUnit == null || type == null) {
             return true;
@@ -3823,39 +3906,43 @@ public class BaseZone extends AIStrategyNode {
         if (this.isUnderAttack) {
             this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.03d));
         }
+        // RWX：下面 10 次 rwxHasResourceBudget 等价于「单项最大资源 stock >= 门槛 - 0.5」，
+        // 原来每次调用都进一次全局 SNAPSHOTS 锁 + 遍历库存，是并行 AI 下的锁竞争点；
+        // 这里一次取最大值本地比较，结果逐条一致。
+        double rwxMaxRes = AiEconomy.rwxMaxResource(this.aiController) + 0.5d;
         if (this.lastFoundBuildingPriority < 0.6d) {
             if (this.aiController.unitCount < 2) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 1.4E-3d * ((double) fU)));
-            } else if (AiEconomy.rwxHasResourceBudget(this.aiController, 1200.0d)) {
+            } else if (rwxMaxRes >= 1200.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 2.0E-4d * ((double) fU)));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 1600.0d)) {
+            if (rwxMaxRes >= 1600.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 2200.0d)) {
+            if (rwxMaxRes >= 2200.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 2600.0d)) {
+            if (rwxMaxRes >= 2600.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 8000.0d)) {
+            if (rwxMaxRes >= 8000.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.01d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 9000.0d)) {
+            if (rwxMaxRes >= 9000.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.02d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 10100.0d)) {
+            if (rwxMaxRes >= 10100.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.02d));
             }
-            if (AiEconomy.rwxHasResourceBudget(this.aiController, 30000.0d)) {
+            if (rwxMaxRes >= 30000.0d) {
                 this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.1d));
             }
         }
-        if (AiEconomy.rwxHasResourceBudget(this.aiController, 5000.0d)) {
+        if (rwxMaxRes >= 5000.0d) {
             this.reclaimScore = (float) (((double) this.reclaimScore) + (((double) f) * 0.002d));
         }
         // RWX：上限抬到 15 后，穷困压制也要跟着抬，否则一没钱就被压回 1.2，攒不到 15。
-        if (!AiEconomy.rwxHasResourceBudget(this.aiController, 800.0d) && !this.isUnderAttack && this.reclaimScore > 5.0f) {
+        if (rwxMaxRes < 800.0d && !this.isUnderAttack && this.reclaimScore > 5.0f) {
             this.reclaimScore = 5.0f;
         }
         if (this.reclaimScore > 15.0f) {

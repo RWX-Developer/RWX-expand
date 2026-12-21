@@ -2028,7 +2028,10 @@ public final class AIController extends PlayerTeam {
             // 开局要空转最多 25 秒才做第一次建造决策——这就是「开局变慢」的真正原因。
             // 现在写成 25 + shift：既保留「第一个 tick 立即开工」，又保留队伍间的相位错开
             // （超出部分会被下一次触发减掉 25，等价于把相位设成 shift）。
-            this.resourceMultiplierEasy = 25.0f + (this.teamId & 15) * 1.5f;
+            // RWX：步长 3（最多 7*3=21 < 25，不会连触发两次）。原步长 1.5 在掉帧时
+            // f 被夹到 3（一帧顶 3 个单位），相邻队伍的相位差不足一帧，9 队会挤在同一帧
+            // 一起跑 zone 扫描/建造决策（GBB 单次 5~24ms，并行 worker 也顶不住帧尖峰）。
+            this.resourceMultiplierEasy = 25.0f + ((this.teamId & 7) * 3.0f);
             this.resourceMultiplierNormal = 0.0f;
             io.github.rwx.probe.RwxPerf.out("RWX_AI_PHASE team=" + this.teamId
                     + " shift=" + rwxShift
@@ -2123,7 +2126,13 @@ public final class AIController extends PlayerTeam {
                 }
                 for (AIStrategyNode aIStrategyNode : this.strategyNodes) {
                     if (aIStrategyNode instanceof BaseZone) {
-                        ((BaseZone) aIStrategyNode).resourceScore += this.resourceMultiplierNormal;
+                        BaseZone rwxZone = (BaseZone) aIStrategyNode;
+                        // RWX：zone 数量多于「每窗口最多处理 2 个」时，没被选中的 zone 分数会无限累加；
+                        // 原版把 resourceScore 当时间步长传给 updateZone/updateZoneStrategy（计时器、
+                        // 阶段推进都按 ~25/窗口 设计），分数涨到几百上千后 defensiveScore 一次归零、
+                        // 建造决策 GBB 每个窗口都重跑（实测 9 队 × 2 zone 每 tick 都在跑 GBB，
+                        // 单次 10~24ms + 13 条候选日志 → 帧间隔 40~50ms）。这里封顶并把步长夹回 25。
+                        rwxZone.resourceScore = Math.min(100.0f, rwxZone.resourceScore + this.resourceMultiplierNormal);
                     }
                 }
                 long rwxZoneT = io.github.rwx.probe.RwxPerf.now();
@@ -2142,9 +2151,11 @@ public final class AIController extends PlayerTeam {
                         break;
                     }
                     BaseZone baseZone3 = baseZone;
-                    baseZone3.updateZone(baseZone3.resourceScore);
+                    // RWX：步长夹到 25（一个窗口的累计值），避免积压分数把计时器一步清零。
+                    float rwxStep = Math.min(baseZone3.resourceScore, 25.0f);
+                    baseZone3.updateZone(rwxStep);
                     rwxZT2 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_SCAN, rwxZT2);
-                    baseZone3.updateZoneStrategy(baseZone3.resourceScore);
+                    baseZone3.updateZoneStrategy(rwxStep);
                     rwxZT2 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.AI_STRAT, rwxZT2);
                     // RWX：诊断开关原来只看环境变量，安卓端 System.getenv 恒为 null，
                     // 于是真机上这条诊断永远不跑——安卓出问题时我们拿不到任何 zone 数据。

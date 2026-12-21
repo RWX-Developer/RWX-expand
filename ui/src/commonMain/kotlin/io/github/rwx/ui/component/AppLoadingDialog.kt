@@ -1,11 +1,5 @@
 package io.github.rwx.ui.component
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -41,7 +35,6 @@ fun AppLoadingDialog(state: LoadingDialogUiState, enableAnimations: Boolean = tr
     val focus = remember { FocusRequester() }
     var cancelSent by remember(state.revision) { mutableStateOf(false) }
     var escapeDown by remember(state.revision) { mutableStateOf(false) }
-    val appear = remember(state.revision) { MutableTransitionState(false).apply { targetState = true } }
     fun cancel() {
         if (cancelSent || state.cancelRequested || !state.cancellable) return
         cancelSent = true
@@ -67,11 +60,8 @@ fun AppLoadingDialog(state: LoadingDialogUiState, enableAnimations: Boolean = tr
                 }.focusable(),
             contentAlignment = Alignment.Center,
         ) {
-            AnimatedVisibility(
-                appear,
-                enter = if (enableAnimations) scaleIn() + fadeIn() else EnterTransition.None,
-                exit = ExitTransition.None,
-            ) {
+            // RWX：同 AppDialog——Compose MP 1.12.1 的 Android Dialog 窗口里 scaleIn 的
+            // graphicsLayer 会让子树命中测试失效（取消按钮点不动），去掉缩放动画包装。
             Surface(Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(max = maxHeight),
                 shape = RoundedCornerShape(Corners.lg), color = palette.surfaceBase, tonalElevation = Layout.dialogElevation) {
                 Column(Modifier.padding(Layout.dialogContentPadding), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
@@ -98,7 +88,6 @@ fun AppLoadingDialog(state: LoadingDialogUiState, enableAnimations: Boolean = tr
                         onClick = ::cancel, enabled = state.cancellable && !cancelSent && !state.cancelRequested,
                         modifier = Modifier.align(Alignment.End).testTag("loading-cancel")) { Text(I18n.common.cancel()) }
                 }
-            }
             }
             // Request after constrained content has been attached to the modal's focus tree.
             LaunchedEffect(state.revision) { focus.requestFocus() }

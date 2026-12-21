@@ -75,6 +75,28 @@ public final class AiEconomy {
      * <p>与 {@code canAfford} 的区别：这里只是粗粒度推进门槛（凑够就推进出兵/扩张），
      * 真正能不能造仍由 {@code UnitPrice.b()} 逐资源硬判。
      */
+    /** 单项资源最大库存（credits 或任一自定义资源）；rwxHasResourceBudget 的批量判定等价形式。 */
+    public static double rwxMaxResource(AIController ai) {
+        if (ai == null) {
+            return 0.0d;
+        }
+        com.corrodinggames.rts.gameFramework.GameEngine ge =
+                com.corrodinggames.rts.gameFramework.GameEngine.getInstance();
+        long tick = ge == null ? 0L : ge.currentTick;
+        Snapshot s = snapshot(ai, tick);
+        double max = s.credits;
+        for (Map.Entry<Resource, Double> entry : s.stock.entrySet()) {
+            if (entry.getKey() == null || entry.getKey() == Resource.D) {
+                continue;
+            }
+            double v = entry.getValue().doubleValue();
+            if (v > max) {
+                max = v;
+            }
+        }
+        return max;
+    }
+
     public static boolean rwxHasResourceBudget(AIController ai, double amount) {
         if (ai == null) {
             return false;

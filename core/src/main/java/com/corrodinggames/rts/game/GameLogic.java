@@ -2008,11 +2008,32 @@ public class GameLogic extends GameEngine {
             if (includeUi && safeModeReasonText != null) {
                 this.renderGraphicsEngine.a(safeModeReasonText, 100.0f, 85.0f, this.fpsPaint);
             }
+            // RWX：tail 段细分计时（触屏手势 vs 第 4 层特效），超过 6ms 时限流输出。
+            long rwxTouchNs = 0L;
+            long rwxFx4Ns = 0L;
             if (includeUi && !this.isStopped) {
+                long rwxT = System.nanoTime();
                 this.gameUI.handleTouchGestures(f, isNativeHudVisible);
+                rwxTouchNs = System.nanoTime() - rwxT;
             }
             if (includeUi && !isGamePaused()) {
+                long rwxT = System.nanoTime();
                 this.effectManager.drawEffect(f, 4);
+                rwxFx4Ns = System.nanoTime() - rwxT;
+            }
+            if (includeUi && rwxTouchNs + rwxFx4Ns > 6000000L) {
+                long rwxNowTick = this.currentTick;
+                if (rwxNowTick < rwxTailSlowBucket || rwxNowTick >= rwxTailSlowBucket + 3000L) {
+                    rwxTailSlowBucket = rwxNowTick;
+                    rwxTailSlowLogs = 0;
+                }
+                if (rwxTailSlowLogs++ < 40) {
+                    io.github.rwx.probe.RwxPerf.out("RWX_TAIL_SLOW tick=" + rwxNowTick
+                            + " touch=" + String.format("%.1f", rwxTouchNs / 1e6)
+                            + " fx4=" + String.format("%.1f", rwxFx4Ns / 1e6)
+                            + " effects=" + this.effectManager.nextFreeEffect
+                            + " touch=" + isTouchDown());
+                }
             }
             CustomUnit.dE();
         } finally {
@@ -2021,6 +2042,10 @@ public class GameLogic extends GameEngine {
             }
         }
     }
+
+    // RWX：tail 段慢帧诊断限流（见 draw 末尾）。
+    private static int rwxTailSlowLogs = 0;
+    private static long rwxTailSlowBucket = -3000L;
 
     private void notifyWorldFrameRendered() {
         Runnable listener = this.worldFrameRenderedListener;

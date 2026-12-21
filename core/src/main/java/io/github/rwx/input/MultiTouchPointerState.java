@@ -183,6 +183,11 @@ public class MultiTouchPointerState {
             buttonState = 1;
         }
         int pointerCount = Math.max(0, Math.min(count, this.x.length));
+        // RWX：Android 触摸事件（无实体按键）的 MotionEvent.getButtonState() 恒为 0，
+        // 而 pointerIndices 存的是“鼠标键位”（1 左/2 中/3 右），findTouchPointerIndex(1) /
+        // isMouseButtonPressed(1) 都靠它命中主指针。旧实现直接写 buttonState=0，导致
+        // 触屏下主指针永远匹配不到键位 1（单指框选、部分触屏按钮全部失效）。
+        int primaryButton = buttonState != 0 ? buttonState : 1;
         this.historyCount = 0;
         this.numPointers = pointerCount;
         for (int i = 0; i < MultiTouchController.pointerIndices.length; i++) {
@@ -193,9 +198,9 @@ public class MultiTouchPointerState {
             this.y[i] = pointerY[i];
             this.pressure[i] = 0.0f;
             this.pointerIds[i] = -1;
-            MultiTouchController.pointerIndices[i] = buttonState;
+            MultiTouchController.pointerIndices[i] = i == 0 ? primaryButton : 0;
         }
-        this.releaseButtonPendingClear = !down && buttonState != 0;
+        this.releaseButtonPendingClear = !down && pointerCount > 0;
         this.isDown = down;
         this.isMultiTouch = pointerCount > 1;
         if (down) {

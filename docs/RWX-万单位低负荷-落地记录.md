@@ -1896,3 +1896,73 @@ MC 阵营（team3/7）细节：
   末行 `uTarget=0.05/0.4ms uCollQ=0.02/0.1ms`。
 - 部署：TS=20261221-211320，jar md5 `8f78d2cc6563a610edb040fb2caea943`，
   APK md5 `061315fb98ce9911e775910d402c2b9d`（备份 `*.bak-20261221-211320` = §35 版 jar）。
+
+## 37. 手机端三项修复：导入弹窗点不动 / 触屏按键无反应 / 对局掉帧（2026-12-22）
+
+### 37.1 模组导入弹窗（以及所有 Compose Dialog）触摸完全不响应
+
+- **现象**：手机上 Mods 页能点、能打开 Import Mod 弹窗，但弹窗里的 Import / Cancel / 选择文件图标全部点不动；
+  键盘 Tab+Enter 却能触发按钮。模拟器（x86_64 debug 包）稳定复现。
+- **定位**：探针实测（`androidx.compose.ui` 根节点 `pointerInput(Initial/Main)` 收到 Press/Release 且
+  `consumed=false`，但 `Surface`/`Column`/`FlowRow`/按钮的 `pointerInput` 全部收不到事件）：
+  命中测试停在 Dialog 内容根节点，**子树的 graphicsLayer 命中变换失效**。
+  根因是 `AppDialog` 用 `AnimatedVisibility(enter = scaleIn() + fadeIn())` 包住内容——Compose Multiplatform
+  1.12.1 的 Android `Dialog` 独立窗口里，`scaleIn()` 产生的缩放层让子树无法被命中（普通屏幕的
+  `fadeIn()/expandIn()` 过渡正常）。
+- **修复**：`AppDialog.kt`、`AppLoadingDialog.kt` 去掉 `AnimatedVisibility` 包装（直接渲染 Surface）。
+  修复后模拟器实测：点 Import 派发 `PressButton` → 导入失败提示；点 Cancel 关闭弹窗；
+  点输入框右侧图标派发 `ChooseInput` → 拉起系统文件选择器（`ACTION_OPEN_DOCUMENT`，DocumentsUI）。
+
+### 37.2 触屏按键/框选无反应
+
+- **根因**：`MultiTouchPointerState.processTouchSnapshot()` 把 Android `MotionEvent.getButtonState()`
+  （无实体键恒为 0）直接写进 `MultiTouchController.pointerIndices[i]`，而引擎把该数组当「鼠标键位」
+  用（1 左 / 2 中 / 3 右）。于是触屏下 `findTouchPointerIndex(1)`、`isMouseButtonPressed(1)` 永远为 false，
+  `GameInterfaceRenderer.handleUnitSelection` 的单指框选分支永不进入，`GameUI.lastTouchCount =
+  getTouchPointerId(0)` 恒为 0（与 `mouseOrders=1` 期望的 1 不符，拖动被误判成镜头平移）。
+- **修复**：主指针映射为左键位 1（`buttonState != 0 ? buttonState : 1`），副指针为 0；
+  `releaseButtonPendingClear = !down && pointerCount > 0`，抬起后保持一帧键位再清空（与桌面 `processEvent` 一致）。
+  新增 `desktop/src/test/kotlin/io/github/rwx/ui/MultiTouchPointerStateTest.kt`（4 条全过）。
+- 模拟器实战验证：进 Big Island 2p 对局，单指点空地/单位能正常下发指令与选中，不再把拖动当平移。
+
+### 37.3 对局掉帧（logic 重、地图尖峰、日志锁）
+
+手机日志（V1901A，CANVAS，8 核，maxHeap 512MB）显示 `gapAvg 38~47ms`、`logicAvg 15~18ms`、
+`renderAvg 5~7ms`，`RWX_FULL_SPIKE` 的 `aiGBB/aiTBU/aiStrat` 45~217ms，`map` 56~80ms。
+
+- **AI 建造决策 GBB 每窗口重跑（最大头）**：
+  - `AIController.updateTeam` 把 `resourceScore` 累加给所有 zone，只有前 2 个 zone 被消费并清零；
+    zone 多于 2 个（模组资源前哨多）时未选中 zone 分数无限增长（几百~几千），
+    而 `updateZoneStrategy(f)` 用这个分数当时间步长减 `defensiveScore`（原设计 ~25/周期），
+    结果 `defensiveScore` 一次归零 → 9 队 × 2 zone **几乎每 tick 都在跑 GBB**（手机日志
+    tick 3027~3089 每 1~3 tick 一条 `RWX_AI_BUILD_SRC`，13 候选 × 9 队同时打分 + 13 条日志）。
+  - 修复：zone 分数封顶 100，传给 `updateZone/updateZoneStrategy` 的步长夹到 25；
+    队伍相位间隔从 `(teamId&15)*1.5` 改为 `(teamId&7)*3.0`（掉帧时 f 被夹到 3，原间隔不足一帧，9 队撞同帧）。
+  - GBB 自身降价：`rwxRefreshBuildableSet` 由「每类型调 canUseActionForUnitType（内部再全表扫 O(动作²)）」
+    改为单趟扫描动作表（语义逐条等价）；`rwxIsAffordableNow` 增加按 tick+builder 的缓存版本
+    （复用 `rwxBuilderBuildables` 已扫好的「类型→代表动作」表，不再每候选重扫）；
+    `updateZoneStrategy` 里 10 次 `rwxHasResourceBudget`（每次进全局 `SNAPSHOTS` 锁 + 遍历库存）
+    合并为一次 `rwxMaxResource` 本地比较。
+- **地图整格重绘尖峰（map 56~80ms）**：`LayerBufferManager.setRenderScale` 里雾淡出触发的
+  `renderCell` 会把本帧所有达到 `fadeFrameCount` 阈值的可见格一起整格重建。新增每帧淡出重绘时间预算
+  `RWX_MAP_FADE_BUDGET_MS`（默认 4ms，`-Drwx.mapFadeBudgetMs`），超预算的格保留 `enableSmoothFade`
+  下一帧继续；并加 `RWX_MAP_REDRAW` 慢帧诊断（`cells/needs/fade/ms/cellMax`，限流 40 条/3000 tick）。
+  Android 的 `renderVisiblePendingRedrawsNow()` 改为有预算的 `renderVisiblePendingRedraws(4)`，
+  且只重画 `needsRedraw` 格（之前把 `enableSmoothFade` 格每帧整格重画，既掐断淡出又造成计时外开销）；
+  `hasVisiblePendingRedraws()` 同步只看 `needsRedraw`。
+- **日志落盘锁**：`RwxLog.writeToFile` 原来每行 `synchronized(LOCK) + writer.flush()`，并行 AI 的
+  3 个 worker 与主线程抢同一把锁 + 每行一次系统调用（手机日志 23:33:21 出现 20+ 行/15ms）。
+  改为 `BufferedWriter` 缓冲，攒够 32KB 或间隔 200ms 才 flush，`RWX_FULL_LIFE`（暂停/切后台）时 `flushAll()`。
+- **帧内分段诊断（`RWX_FULL_SUM/SPIKE` 新增 `phases=`）**：
+  `pre|acq|loop|drain|end|submit|present|update` 的均值/最大（`RwxFullProbe.framePhase`，
+  `AndroidGameSession.updateFrame` + `FrameRenderController`）。模拟器实测暴露出 `submit`
+  （`lockHardwareCanvas` + Canvas 命令回放 + `unlockCanvasAndPost`）在 CANVAS 后端占大头（软件渲染 200~500ms），
+  手机端下一步以此定位剩余帧间隔。另加 `RWX_TAIL_SLOW`（`handleTouchGestures` vs `drawEffect(4)`）与
+  `RWX_CMD_SLOW`（单条命令执行 >8ms）慢日志，用于后续真机日志继续归因。
+
+### 验证与部署
+- 全量 `:desktop:test :desktop:packageUberJarForCurrentOS :android:assembleDebug`：
+  127/128 通过 → 修正新增测试断言后 `MultiTouchPointerStateTest` 4/4 通过（其余 127 条在失败那次运行已全过）。
+- 模拟器（x86_64 debug 包）：Mods→Import 弹窗 Cancel/选择文件/Import 均响应；进入 Big Island 2p 对局运行 400+ tick 无异常。
+- 部署：TS=20261222-040715，jar md5 `82ea8b7c24a03c710d297f052d8d362a`，
+  APK md5 `df6e78ca3ac1be75e11a63c1ceb2856e`（备份 `*.bak-20261222-040715`）。

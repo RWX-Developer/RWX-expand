@@ -1,5 +1,6 @@
 package io.github.rwx.log;
 
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -21,7 +22,8 @@ import java.util.Map;
  *   <li>full   → logs/rwx-full.log（全量探针汇总/尖峰/生命周期）</li>
  *   <li>launch → logs/rwx-launch.log（每次启动的启动次数与设备信息）</li>
  * </ul>
- * 文件输出统一在本类里按行 flush，单个文件超过 20MB 轮转为 *.1。
+ * 文件输出按行缓冲（默认攒够 32KB 或间隔 200ms 才 flush，避免每行一次系统调用 +
+ * 全局锁串行化拖慢并行 AI / 主线程），单个文件超过 20MB 轮转为 *.1。
  */
 public final class RwxLog {
 
@@ -54,8 +56,21 @@ public final class RwxLog {
 
     private static final long MAX_FILE_BYTES = 20L * 1024L * 1024L;
     private static final Object LOCK = new Object();
-    private static final Map<String, Writer> WRITERS = new HashMap<String, Writer>();
+    private static final Map<String, Sink> WRITERS = new HashMap<String, Sink>();
     private static volatile File logDirOverride;
+    /** RWX：缓冲落盘参数。每行一次 flush 在并行 AI 场景下是全局锁 + 系统调用热点。 */
+    private static final int FLUSH_PENDING_CHARS = 32 * 1024;
+    private static final long FLUSH_INTERVAL_NS = 200L * 1000000L;
+
+    private static final class Sink {
+        final Writer writer;
+        long lastFlushNs;
+        int pendingChars;
+        Sink(Writer writer, long nowNs) {
+            this.writer = writer;
+            this.lastFlushNs = nowNs;
+        }
+    }
 
     private RwxLog() {
     }
@@ -186,27 +201,56 @@ public final class RwxLog {
                     }
                     file.renameTo(backup);
                 }
-                Writer writer = WRITERS.get(key);
-                if (writer == null) {
-                    writer = new OutputStreamWriter(new FileOutputStream(file, true), StandardCharsets.UTF_8);
-                    WRITERS.put(key, writer);
+                Sink sink = WRITERS.get(key);
+                if (sink == null) {
+                    Writer w = new BufferedWriter(
+                            new OutputStreamWriter(new FileOutputStream(file, true), StandardCharsets.UTF_8),
+                            64 * 1024);
+                    sink = new Sink(w, System.nanoTime());
+                    WRITERS.put(key, sink);
                 }
-                writer.write(line);
+                sink.writer.write(line);
                 if (!line.endsWith("\n")) {
-                    writer.write('\n');
+                    sink.writer.write('\n');
                 }
-                writer.flush();
+                sink.pendingChars += line.length() + 1;
+                long now = System.nanoTime();
+                if (sink.pendingChars >= FLUSH_PENDING_CHARS || now - sink.lastFlushNs >= FLUSH_INTERVAL_NS) {
+                    sink.writer.flush();
+                    sink.pendingChars = 0;
+                    sink.lastFlushNs = now;
+                }
             } catch (Throwable ignored) {
                 closeWriter(key);
             }
         }
     }
 
+    /** 立即把所有已缓冲的日志落盘（暂停/切后台/退出前调用，避免丢日志）。 */
+    public static void flushAll() {
+        synchronized (LOCK) {
+            long now = System.nanoTime();
+            for (Sink sink : WRITERS.values()) {
+                if (sink == null || sink.pendingChars == 0) {
+                    continue;
+                }
+                try {
+                    sink.writer.flush();
+                } catch (Throwable ignored) {
+                    sink.pendingChars = 0;
+                    continue;
+                }
+                sink.pendingChars = 0;
+                sink.lastFlushNs = now;
+            }
+        }
+    }
+
     private static void closeWriter(String key) {
-        Writer writer = WRITERS.remove(key);
-        if (writer != null) {
+        Sink sink = WRITERS.remove(key);
+        if (sink != null) {
             try {
-                writer.close();
+                sink.writer.close();
             } catch (IOException ignored) {
             }
         }

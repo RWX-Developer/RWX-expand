@@ -51,7 +51,9 @@ internal class FrameRenderController(
             presenter.requestPresentationRefresh()
         }
         startupPreparationController.updateLoadingStatus(screen)
+        val rwxPresentT = System.nanoTime()
         presenter.present()
+        RwxFullProbe.framePhase(6, System.nanoTime() - rwxPresentT)
         if (probeDue()) {
             println(
                 "RWX_PROBE screen=$screen source=$source" +
