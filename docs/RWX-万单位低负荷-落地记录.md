@@ -1964,5 +1964,9 @@ MC 阵营（team3/7）细节：
 - 全量 `:desktop:test :desktop:packageUberJarForCurrentOS :android:assembleDebug`：
   127/128 通过 → 修正新增测试断言后 `MultiTouchPointerStateTest` 4/4 通过（其余 127 条在失败那次运行已全过）。
 - 模拟器（x86_64 debug 包）：Mods→Import 弹窗 Cancel/选择文件/Import 均响应；进入 Big Island 2p 对局运行 400+ tick 无异常。
+- 部署包无头冒烟（Crossing Large 10p，2500 tick）：0 异常；9 队合计 `RWX_AI_BUILD_SRC` 仅 11 条
+  （tick 739/1236/1248/1855/…，平均 ~227 tick 一次，旧实现每窗口每 zone 一次），
+  `RWX_AI_BUILD_ISSUE + RWX_AI_UNIT_BUILT` 17 条，`RWX_AI_ROSTER` 显示各 AI 正常出兵/建楼。
 - 部署：TS=20261222-040715，jar md5 `82ea8b7c24a03c710d297f052d8d362a`，
   APK md5 `df6e78ca3ac1be75e11a63c1ceb2856e`（备份 `*.bak-20261222-040715`）。
+- 推送：`integration-0.1` `ec934c0..ea1a4c4`（GitHub API）。
