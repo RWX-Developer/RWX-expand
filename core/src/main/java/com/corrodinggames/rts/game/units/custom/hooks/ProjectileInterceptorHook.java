@@ -315,6 +315,23 @@ public class ProjectileInterceptorHook extends CustomUnitRenderHook {
         movementData.speed = charged;
     }
 
+    /** RWX：抛射物回收进对象池前清掉所有指向它的拦截锁定，避免复用时被当成新目标。 */
+    public static void rwxClearLocks(Projectile projectile) {
+        if (RWX_TARGET_LOCK.isEmpty()) {
+            return;
+        }
+        for (Projectile[] locked : RWX_TARGET_LOCK.values()) {
+            if (locked == null) {
+                continue;
+            }
+            for (int i = 0; i < locked.length; i++) {
+                if (locked[i] == projectile) {
+                    locked[i] = null;
+                }
+            }
+        }
+    }
+
     /** 引擎待机复位用：该炮塔是否正在锁定瞄准抛射物。 */
     public static boolean isAiming(BaseUnit unit, int turretIndex) {
         return getTargetLock(unit, turretIndex) != null;

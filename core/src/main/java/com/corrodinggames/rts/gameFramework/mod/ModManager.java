@@ -287,6 +287,37 @@ public class ModManager {
                 }
             }
         }
+
+        // RWX：测试隔离用。-Drwx.onlyMods=MCvsMN,foo：只启用匹配的模组，其它非内置/非核心模组一律禁用。
+        // 为什么需要：rwx.forceMods 只负责把匹配的模组从 disabled 改成 enabled，不会关掉
+        // preferences.toml 里原本已启用的其它模组（例如 WCMOD 遗骸与血统），测试会被别的模组污染。
+        String rwxOnlyMods = io.github.rwx.probe.RwxFlags.getString("RWX_ONLY_MODS", "rwx.onlyMods", "");
+        if (rwxOnlyMods.length() > 0) {
+            for (ModInfo modInfo : this.mods) {
+                if (modInfo.isBuiltIn || modInfo.isCoreMod) {
+                    continue;
+                }
+                boolean rwxMatch = false;
+                for (String rwxWant : rwxOnlyMods.split(",")) {
+                    rwxWant = rwxWant.trim();
+                    if (rwxWant.length() > 0 && modInfo.dirName != null && modInfo.dirName.contains(rwxWant)) {
+                        rwxMatch = true;
+                        break;
+                    }
+                }
+                if (rwxMatch) {
+                    if (modInfo.disabled) {
+                        GameEngine.log("loadSelection: rwx.onlyMods enabled:" + modInfo.getDisplayTitle() + " (" + modInfo.dirName + ")");
+                    }
+                    modInfo.disabled = false;
+                } else {
+                    if (!modInfo.disabled) {
+                        GameEngine.log("loadSelection: rwx.onlyMods disabled:" + modInfo.getDisplayTitle() + " (" + modInfo.dirName + ")");
+                    }
+                    modInfo.disabled = true;
+                }
+            }
+        }
     }
 
     /* JADX INFO: renamed from: c */

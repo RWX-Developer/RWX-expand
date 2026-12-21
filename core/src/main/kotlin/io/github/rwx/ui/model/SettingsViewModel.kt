@@ -34,6 +34,7 @@ enum class SettingsPage(private val titleText: I18nText, private val tabText: I1
 sealed interface SettingsPageItem {
     data class Toggle(val toggle: SettingToggle) : SettingsPageItem
     data class Slider(val slider: SettingSlider) : SettingsPageItem
+    data class NumberInput(val input: SettingNumberInput) : SettingsPageItem
     data class ColorSchemeSelector(val item: SettingColorSchemeItem, val selected: Boolean) : SettingsPageItem
     data class StorageLocation(val selectedType: Int) : SettingsPageItem
     data class RenderBackend(val selectedId: String) : SettingsPageItem
@@ -44,6 +45,7 @@ sealed interface SettingsScrollRow {
     data class BodyText(val text: String) : SettingsScrollRow
     data class Toggle(val toggle: SettingToggle) : SettingsScrollRow
     data class Slider(val slider: SettingSlider) : SettingsScrollRow
+    data class NumberInput(val input: SettingNumberInput) : SettingsScrollRow
     data class KeyBinding(val row: SettingKeyBindingRow) : SettingsScrollRow
     data class ColorSchemeSelector(val item: SettingColorSchemeItem, val selected: Boolean) : SettingsScrollRow
     data class StorageLocation(val selectedType: Int) : SettingsScrollRow
@@ -85,6 +87,18 @@ data class SettingSlider(
     }
 
     fun formatted(value: Float): String = formatValue(normalize(value))
+}
+
+data class SettingNumberInput(
+    val i18nText: I18nText,
+    val state: MutableState<Int>,
+    val min: Int,
+    val max: Int,
+    val hintText: I18nText,
+) {
+    fun normalize(value: Int): Int = value.coerceIn(min, max)
+
+    fun hint(): String = hintText(min, max)
 }
 
 data class SettingColorSchemeItem(
@@ -153,6 +167,8 @@ class SettingsModel {
     val saveMultiplayerReplays: MutableState<Boolean> = mutableStateOf(true)
     val replaysShowRecordedChat: MutableState<Boolean> = mutableStateOf(true)
     val sendReports: MutableState<Boolean> = mutableStateOf(true)
+    val teamUnitCapSinglePlayer: MutableState<Int> = mutableStateOf(1000)
+    val teamUnitCapHostedGame: MutableState<Int> = mutableStateOf(250)
 
     // Audio (engine-only, no UI toggle)
     val enableSounds: MutableState<Boolean> = mutableStateOf(true)
@@ -280,6 +296,23 @@ class SettingsViewModel(val model: SettingsModel) {
         add(SettingToggle(I18n.settings.`interface`.sendReports, model.sendReports))
     }
 
+    private fun gameplayNumberInputs(): List<SettingNumberInput> = listOf(
+        SettingNumberInput(
+            I18n.settings.gameplay.teamUnitCapSinglePlayer,
+            model.teamUnitCapSinglePlayer,
+            min = 1,
+            max = 20000,
+            hintText = I18n.settings.gameplay.teamUnitCapHint,
+        ),
+        SettingNumberInput(
+            I18n.settings.gameplay.teamUnitCapHostedGame,
+            model.teamUnitCapHostedGame,
+            min = 1,
+            max = 20000,
+            hintText = I18n.settings.gameplay.teamUnitCapHint,
+        ),
+    )
+
     fun items(): List<SettingToggle> = displayToggles() + audioToggles() + gameplayToggles() + themeToggles()
 
     fun colorSchemeItems(): List<SettingColorSchemeItem> = ColorSchemeRegistry.schemes.map { scheme ->
@@ -317,7 +350,8 @@ class SettingsViewModel(val model: SettingsModel) {
 
             SettingsPage.Gameplay -> SettingsPageContent(
                 page = page,
-                items = gameplayToggles().map { SettingsPageItem.Toggle(it) },
+                items = gameplayToggles().map { SettingsPageItem.Toggle(it) } +
+                        gameplayNumberInputs().map { SettingsPageItem.NumberInput(it) },
             )
 
             SettingsPage.KeyBindings -> SettingsPageContent(

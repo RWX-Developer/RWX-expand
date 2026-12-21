@@ -41,7 +41,7 @@ public abstract class AIStrategyNode extends Serializable {
     public boolean isDestroyed;
 
     /* JADX INFO: renamed from: W */
-    static final ArrayList tempPointList = new ArrayList();
+    static final ThreadLocal<ArrayList> tempPointList = ThreadLocal.withInitial(ArrayList::new);
 
     @Override // com.corrodinggames.rts.gameFramework.Serializable
     public void a(GameOutputStream gameOutputStream) throws IOException {
@@ -126,7 +126,14 @@ public abstract class AIStrategyNode extends Serializable {
 
     /* JADX INFO: renamed from: w */
     public PointF getRandomPointInside() {
-        PointF pointF = new PointF();
+        return getRandomPointInside(new PointF());
+    }
+
+    /**
+     * RWX：写入调用方提供的 PointF，避免每次随机点都分配对象。
+     * 调用方只读取坐标、不长期保留该对象时使用（各 AI 类持有复用的 scratch 字段）。
+     */
+    public PointF getRandomPointInside(PointF pointF) {
         float fRandom = (float) (Utility.random() * 360.0d);
         float fRandom2 = (float) (Utility.random() * ((double) this.radius));
         float rwxX = this.posX + (Utility.fastCos(fRandom) * fRandom2);
@@ -165,6 +172,13 @@ public abstract class AIStrategyNode extends Serializable {
     /** 布局方案多久重建一次（毫秒）。地形/敌人位置会变，太久不刷新会一直按老分区放。 */
     private static final long RWX_LAYOUT_TTL_MS =
             io.github.rwx.probe.RwxFlags.getInt("RWX_AI_LAYOUT_TTL", 15000, 1000, 600000);
+    /**
+     * RWX：布局重建后的最小静默期（毫秒）。布局要稳定：两次重建至少间隔这么久，
+     * 期间即使 TTL 到了也继续复用旧方案（位置/半径/格子尺寸变化不受此限，基地被挪走立即重建）。
+     * 默认 8000（= TTL 的一半）；0 = 关闭（回到纯 TTL）。
+     */
+    private static final long RWX_LAYOUT_MIN_INTERVAL_MS =
+            io.github.rwx.probe.RwxFlags.getInt("RWX_AI_LAYOUT_MIN_INTERVAL", 8000, 0, 600000);
     /** 区块边长下限（格）。实际大小由建筑尺寸 + 建造范围 + 基地/占领区范围现算。 */
     private static final int RWX_GRID_MIN =
             io.github.rwx.probe.RwxFlags.getInt("RWX_AI_GRID_MIN", 6, 4, 28);
@@ -429,6 +443,7 @@ public abstract class AIStrategyNode extends Serializable {
         java.util.List<BaseGridPlanner.Candidate> rwxValid =
                 new java.util.ArrayList<BaseGridPlanner.Candidate>();
         int rwxTries = 0;
+        boolean rwxAuditBudgetHit = false;
         for (BaseGridPlanner.Candidate rwxCand : rwxCands) {
             if (rwxTries++ >= RWX_GRID_MAX_TRIES) {
                 break;
@@ -444,8 +459,24 @@ public abstract class AIStrategyNode extends Serializable {
                 continue;
             }
             if (rwxGrid != null) {
+                if (RWX_AUDIT_PER_TICK > 0) {
+                    long rwxATick = ge0Tick();
+                    if (rwxATick != 0L) {
+                        if (rwxATick != rwxAuditTick) {
+                            rwxAuditTick = rwxATick;
+                            rwxAuditUsed = 0;
+                        }
+                        if (rwxAuditUsed >= RWX_AUDIT_PER_TICK) {
+                            rwxAuditBudgetRejects++;
+                            rwxAuditBudgetHit = true;
+                            break;
+                        }
+                        rwxAuditUsed++;
+                    }
+                }
                 io.github.rwx.ai.layout.PlacementSolver.Result rwxAudit =
-                        io.github.rwx.ai.layout.PlacementSolver.audit(rwxGrid, rwxAx, rwxAy, rwxAw, rwxAh,
+                        io.github.rwx.ai.layout.PlacementSolver.audit(rwxGrid, rwxTerrainGrid,
+                                rwxAx, rwxAy, rwxAw, rwxAh,
                                 rwxCand.tileX, rwxCand.tileY, rwxFw, rwxFh,
                                 rwxCenterTileX, rwxCenterTileY, rwxGap);
                 if (!rwxAudit.ok) {
@@ -454,6 +485,10 @@ public abstract class AIStrategyNode extends Serializable {
                 }
             }
             rwxValid.add(rwxCand);
+        }
+        if (rwxAuditBudgetHit && rwxValid.isEmpty()) {
+            // 预算用尽不是「这块地方放不下」：别打 no-location-audit-rejected，也别进冷却。
+            return null;
         }
         if (rwxValid.isEmpty()) {
             rwxGridAuditRejected = true;
@@ -531,11 +566,76 @@ public abstract class AIStrategyNode extends Serializable {
         return rwxAuditPlacementAt(unitType, tileX, tileY, fwFh, UnitMovementType.LAND);
     }
 
+    /**
+     * RWX：每 tick 全局审计预算（按实际执行 PlacementSolver.audit 的次数计）。
+     * 实测 gid=1859134941（4514 对象）每 2–10 tick 一次 50–95ms 尖峰，`aiLoc` 26ms / `aiTBU` 29ms：
+     * 网格路径每栋楼最多 120 候选、固定建造者 48、兜底 64，全部要跑一次 audit（128×128 网格双 flood）。
+     * 多个基地同帧并发时成本叠加。预算用尽后本 tick 的后续审计直接返回 false（视作「被拒」），
+     * 不堵死模拟，下一 tick 重新有预算——结果只是把建造决策推迟几 tick。
+     * 0 = 关闭。`-Drwx.auditPerTick=…`。
+     */
+    private static final int RWX_AUDIT_PER_TICK = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AUDIT_PER_TICK", "rwx.auditPerTick", 8, 0, 4096);
+    private static long rwxAuditTick = -1L;
+    private static int rwxAuditUsed = 0;
+    /**
+     * RWX 2026-12-21：海军工厂落点搜索（rwxFindNavalBuildLocation）单次就要审多个候选，
+     * 每 tick 8 次的预算会在第一圈就耗尽，导致后续候选全部被「预算拒绝」，
+     * 日志里表现为 9×13 的 MC 船厂永远 no-location。搜索期间单独限额（见 rwxNavalAuditLeft），
+     * 不占用/不消耗全局每 tick 预算。
+     */
+    private static boolean rwxAuditInNavalSearch = false;
+    private static int rwxNavalAuditLeft = 0;
+    /** RWX：审计预算用尽导致的拒绝次数（诊断）。 */
+    public static long rwxAuditBudgetRejects = 0L;
+
+    private static long rwxAuditNowTick = -1L;
+    private static long rwxAuditNowWall = -1L;
+
+    /** 当前 tick（每 tick 只取一次，避免每个候选都读 GameEngine）。 */
+    private static long ge0Tick() {
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null) {
+            return 0L;
+        }
+        return ge.currentTick;
+    }
+
     /** 同上，但指定通行图（水面工厂要用 WATER 图，不能用陆地）。 */
     public boolean rwxAuditPlacementAt(UnitType unitType, int tileX, int tileY, int[] fwFh,
                                        UnitMovementType movement) {
+        return rwxAuditPlacementAt(unitType, tileX, tileY, fwFh, movement, -1, -1);
+    }
+
+    /**
+     * 同上，但指定审计窗口/BFS 起点所在格（负值 = 沿用基地中心）。
+     * 固定建造者的海军网格可能离基地中心很远，窗口/起点必须围绕建造者展开，
+     * 否则水面图里的 BFS 会从基地中心（陆地上）起步、被 nearestFree 挪到窗口边缘的
+     * 另一片水域，连通性审计误判。
+     */
+    public boolean rwxAuditPlacementAt(UnitType unitType, int tileX, int tileY, int[] fwFh,
+                                       UnitMovementType movement, int centerTileX, int centerTileY) {
         if (!RWX_PLACEMENT_AUDIT || unitType == UnitTypeEnum.seaFactory) {
             return true;
+        }
+        if (rwxAuditInNavalSearch) {
+            if (rwxNavalAuditLeft <= 0) {
+                rwxAuditBudgetRejects++;
+                return false;
+            }
+            rwxNavalAuditLeft--;
+        } else if (RWX_AUDIT_PER_TICK > 0) {
+            long rwxATick = ge0Tick();
+            if (rwxATick != 0L) {
+                if (rwxATick != rwxAuditTick) {
+                    rwxAuditTick = rwxATick;
+                    rwxAuditUsed = 0;
+                }
+                if (rwxAuditUsed >= RWX_AUDIT_PER_TICK) {
+                    rwxAuditBudgetRejects++;
+                    return false;
+                }
+            }
         }
         GameEngine ge = GameEngine.getInstance();
         if (ge == null || ge.tileMap == null || ge.pathfindingEngine == null) {
@@ -562,27 +662,48 @@ public abstract class AIStrategyNode extends Serializable {
                 }
             }
         }
+        int rwxCenterTileX = centerTileX;
+        int rwxCenterTileY = centerTileY;
+        if (rwxCenterTileX < 0 || rwxCenterTileY < 0) {
+            rwxCenterTileX = (int) (this.posX / tw);
+            rwxCenterTileY = (int) (this.posY / th);
+        }
         int half = (int) (this.radius / tw);
         if (half < 6) half = 6;
         if (half > 28) half = 28;
-        final int ax = (int) (this.posX / tw) - half;
-        final int ay = (int) (this.posY / th) - half;
+        final int ax = rwxCenterTileX - half;
+        final int ay = rwxCenterTileY - half;
         final int aw = half * 2;
         final int ah = half * 2;
         final com.corrodinggames.rts.gameFramework.path.PathEngine pe = ge.pathfindingEngine;
+        // RWX：审计要逐格问几千次通行性，先解析出该移动类型的代价图，避免每次查表都线性扫 v[]。
+        final com.corrodinggames.rts.gameFramework.pathfinding.PathCostMap rwxCostMap = pe.a(movement);
         io.github.rwx.ai.layout.PlacementSolver.TileGrid grid =
                 new io.github.rwx.ai.layout.PlacementSolver.TileGrid() {
                     @Override
                     public boolean isBlocked(int tileX1, int tileY1) {
+                        if (rwxCostMap != null) {
+                            return pe.a(rwxCostMap, tileX1, tileY1);
+                        }
                         return pe.isTileBlockedForMovement(movement, tileX1, tileY1);
                     }
                 };
         int rwxGap = rwxRoleOf(unitType) == BaseGridPlanner.ROLE_PRODUCTION
                 ? Math.max(RWX_AUDIT_GAP, RWX_FACTORY_EXIT_GAP) : RWX_AUDIT_GAP;
+        if (RWX_AUDIT_PER_TICK > 0) {
+            rwxAuditUsed++;
+        }
+        io.github.rwx.ai.layout.PlacementSolver.TileGrid rwxFallbackTerrain =
+                new io.github.rwx.ai.layout.PlacementSolver.TileGrid() {
+                    @Override
+                    public boolean isBlocked(int tileX1, int tileY1) {
+                        return pe.isTileHardTerrain(movement, tileX1, tileY1);
+                    }
+                };
         io.github.rwx.ai.layout.PlacementSolver.Result r =
-                io.github.rwx.ai.layout.PlacementSolver.audit(grid, ax, ay, aw, ah,
+                io.github.rwx.ai.layout.PlacementSolver.audit(grid, rwxFallbackTerrain, ax, ay, aw, ah,
                         tileX, tileY, fw, fh,
-                        (int) (this.posX / tw), (int) (this.posY / th), rwxGap);
+                        rwxCenterTileX, rwxCenterTileY, rwxGap);
         if (!r.ok) {
             rwxLogPlacementReject(new BaseGridPlanner.Candidate(tileX, tileY, -1, -1), unitType, r);
             return false;
@@ -627,7 +748,8 @@ public abstract class AIStrategyNode extends Serializable {
         }
         rwxPlacementLogs++;
         io.github.rwx.probe.RwxFullProbe.out("RWX_AI_PLACEMENT reject " + result.reason + " at " + candidate.tileX + ","
-                + candidate.tileY + " unit=" + unitType + " " + result);
+                + candidate.tileY + " unit="
+                + (unitType == null ? "null" : unitType.getUnitTypeDescriptionShort()) + " " + result);
     }
 
     /** 建筑用途分类：看它实际能生产/刷出什么单位，不看名字。 */
@@ -647,6 +769,7 @@ public abstract class AIStrategyNode extends Serializable {
         long stamp;
         int unitCount;
         int buildingVersion;
+        int teamBuildingVersion;
     }
 
     private static final java.util.WeakHashMap<AIStrategyNode, RwxLayoutCache> RWX_LAYOUTS =
@@ -798,6 +921,14 @@ public abstract class AIStrategyNode extends Serializable {
      * <p>重建判据：第一次、基地挪了 3 格以上、半径变了 15% 以上、或者超过
      * {@link #RWX_LAYOUT_TTL_MS} 没刷新（地形被拆、敌人位置变了）。
      */
+    /** 本队建筑结构版本：只统计本队建筑增删，敌方混战不再让我方布局缓存失效。 */
+    private int rwxTeamBuildingVersion() {
+        if (this.aiController == null || this.aiController.teamStatistics == null) {
+            return BaseUnit.rwxBuildingVersion;
+        }
+        return this.aiController.teamStatistics.rwxBuildingVersion;
+    }
+
     private BaseLayoutPlan rwxLayoutPlan(int cellSize) {
         GameEngine rwxGe = GameEngine.getInstance();
         if (rwxGe == null || rwxGe.tileMap == null || rwxGe.pathfindingEngine == null) {
@@ -815,16 +946,23 @@ public abstract class AIStrategyNode extends Serializable {
             rwxCache = RWX_LAYOUTS.get(this);
         }
         long rwxAge = rwxCache == null ? -1L : rwxNow - rwxCache.stamp;
-        if (rwxCache != null && rwxCache.plan != null
-                && Math.abs(rwxCache.posX - this.posX) <= rwxTileW * 3.0f
-                && Math.abs(rwxCache.posY - this.posY) <= rwxTileH * 3.0f
-                && Math.abs(rwxCache.radius - this.radius) <= Math.max(rwxTileW * 2.0f, this.radius * 0.15f)
-                && rwxCache.cellSize == cellSize
-                // 建筑结构变了（新建筑/拆建筑/盟友建筑）才重建分区；
-                // 战斗单位增删不再让布局缓存失效（混战时每死一个兵就重扫全场重建网格）。
-                && rwxCache.buildingVersion == BaseUnit.rwxBuildingVersion
-                // 时钟回退（新一局 gameTimeMillis 归零）也算过期，不能拿上一局的分区
-                && rwxAge >= 0L && rwxAge <= RWX_LAYOUT_TTL_MS) {
+        // RWX：布局稳定化。旧判据把「本队建筑版本变化」也算失效：
+        // 后期 AI 每建/毁一栋楼就让该队所有基地的布局缓存同时失效，下一次 findBuildLocation
+        // 重建方案（扫全场 4681 单位 + BaseLayoutPlan.build），实测 aiLoc 单次 50–53ms。
+        // 布局只该关心宏观状态（基地位置/半径/格子尺寸/敌人方位），个别己方建筑增删
+        // 对分区打分影响很小，不值得整体重算。现在：建筑版本只作为「布局是否还在用」
+        // 的弱信号——不再触发重建；位置/半径/格子尺寸变化仍立即重建（基地被挪了），
+        // TTL 兜底重算，并加最小重建间隔（RWX_LAYOUT_MIN_INTERVAL_MS）防止短时间反复重建。
+        boolean rwxPosChanged = rwxCache != null && rwxCache.plan != null
+                && (Math.abs(rwxCache.posX - this.posX) > rwxTileW * 3.0f
+                || Math.abs(rwxCache.posY - this.posY) > rwxTileH * 3.0f
+                || Math.abs(rwxCache.radius - this.radius) > Math.max(rwxTileW *2.0f, this.radius * 0.15f)
+                || rwxCache.cellSize != cellSize);
+        boolean rwxExpired = rwxAge < 0L || rwxAge > RWX_LAYOUT_TTL_MS;
+        // 过期了也先看最小间隔：TTL 小于 MIN 时防止反复重建（MIN 默认 8000 < TTL 15000，不影响正常 TTL 刷新）。
+        boolean rwxMinIntervalOk = rwxAge < RWX_LAYOUT_MIN_INTERVAL_MS;
+        if (rwxCache != null && rwxCache.plan != null && !rwxPosChanged
+                && (!rwxExpired || rwxMinIntervalOk)) {
             return rwxCache.plan;
         }
         int rwxHalf = (int) (this.radius / rwxTileW);
@@ -1017,6 +1155,7 @@ public abstract class AIStrategyNode extends Serializable {
         rwxCache.stamp = rwxNow;
         rwxCache.unitCount = BaseUnit.bE.size();
         rwxCache.buildingVersion = BaseUnit.rwxBuildingVersion;
+        rwxCache.teamBuildingVersion = rwxTeamBuildingVersion();
         synchronized (RWX_LAYOUTS) {
             RWX_LAYOUTS.put(this, rwxCache);
         }
@@ -1050,6 +1189,11 @@ public abstract class AIStrategyNode extends Serializable {
     }
 
     private static int rwxNavalTerritoryLogs = 0;
+    /** 海军工厂落点搜索半径上限（格）与单次搜索的审计候选上限（不占全局每 tick 预算）。 */
+    private static final int RWX_NAVAL_SEARCH_RADIUS = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_NAVAL_SEARCH_RADIUS", "rwx.navalSearchRadius", 64, 4, 512);
+    private static final int RWX_NAVAL_AUDIT_MAX = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_NAVAL_AUDIT_MAX", "rwx.navalAuditMax", 48, 1, 512);
     /** 占领区判定缓存：每 tick 都可能被问一次，扫全场建筑不便宜。 */
     private boolean rwxNavalReadyCache;
     private long rwxNavalReadyStamp = -1L;
@@ -1086,10 +1230,22 @@ public abstract class AIStrategyNode extends Serializable {
         }
         float t2 = territory * territory;
         int count = 0;
-        BaseUnit[] all = BaseUnit.bE.a();
-        int size = Math.min(BaseUnit.bE.size(), all == null ? 0 : all.length);
-        for (int i = 0; i < size; i++) {
-            BaseUnit u = all[i];
+        // RWX：改走空间索引局部查询（同 getClosestEnemyUnit 的超集模式）：原实现每 2 秒对每个 zone
+        // 全表扫 bE（后期 5000+ 单位），实测单次 1.5~5ms；索引盒是圆形区域的超集，谓词链原样保留。
+        com.corrodinggames.rts.gameFramework.GameEngine rwxGe = GameEngine.getInstance();
+        Iterable<BaseUnit> rwxCandidates;
+        if (rwxGe != null && rwxGe.unitSpatialIndex != null) {
+            rwxCandidates = rwxGe.unitSpatialIndex.b(this.posX, this.posY, territory);
+        } else {
+            BaseUnit[] all = BaseUnit.bE.a();
+            int size = Math.min(BaseUnit.bE.size(), all == null ? 0 : all.length);
+            java.util.ArrayList<BaseUnit> fallback = new java.util.ArrayList<BaseUnit>(size);
+            for (int i = 0; i < size; i++) {
+                fallback.add(all[i]);
+            }
+            rwxCandidates = fallback;
+        }
+        for (BaseUnit u : rwxCandidates) {
             if (u == null || u.isDead || !u.isAlive() || !RwxFactoryKind.rwxIsBuilding(u)) {
                 continue;
             }
@@ -1145,35 +1301,84 @@ public abstract class AIStrategyNode extends Serializable {
         }
         int cx = (int) (this.posX / tw);
         int cy = (int) (this.posY / th);
-        int maxRadius = Math.max(tm.groundLayer.widthTiles, tm.groundLayer.heightTiles);
+        // RWX 2026-12-21：旧实现一直扫到地图长边（Many Islands 256+ 格），每圈 8r 个采样、
+        // 每个采样对 9×13 的船坞要逐格校验 117 格，一次失败几十万次校验；而且候选共享
+        // 每 tick 8 次的全局审计预算，第一圈就耗尽，后面全部被「预算拒绝」——
+        // 日志里 MC 的 9×13 船厂永远 stage=no-location。现在限定搜索半径、按 footprint
+        // 步长取样，海军搜索用独立审计额度并记录失败分布（placeOk/allySkip/auditReject/原因）。
+        int mapMax = Math.max(tm.groundLayer.widthTiles, tm.groundLayer.heightTiles);
+        int maxRadius = Math.min(mapMax, RWX_NAVAL_SEARCH_RADIUS);
+        int step = Math.max(1, Math.min(fw, fh) / 3);
         int[] footprint = {fw, fh};
-        for (int r = 3; r <= maxRadius; r += 2) {
-            int samples = Math.max(24, r * 8);
-            for (int s = 0; s < samples; s++) {
-                double ang = (Math.PI * 2.0d * s) / samples;
-                int tx = cx + (int) Math.round(Math.cos(ang) * r);
-                int ty = cy + (int) Math.round(Math.sin(ang) * r);
-                if (!tm.isInBounds(tx, ty)) {
-                    continue;
+        int samples = 0;
+        int placeOk = 0;
+        int allySkip = 0;
+        int auditReject = 0;
+        String firstReason = null;
+        boolean prevNaval = rwxAuditInNavalSearch;
+        rwxAuditInNavalSearch = true;
+        rwxNavalAuditLeft = RWX_NAVAL_AUDIT_MAX;
+        try {
+            for (int r = step; r <= maxRadius; r += step) {
+                int ringSamples = Math.max(24, (int) Math.ceil((2.0d * Math.PI * r) / step));
+                for (int s = 0; s < ringSamples; s++) {
+                    double ang = (Math.PI * 2.0d * s) / ringSamples;
+                    int tx = cx + (int) Math.round(Math.cos(ang) * r);
+                    int ty = cy + (int) Math.round(Math.sin(ang) * r);
+                    if (!tm.isInBounds(tx, ty)) {
+                        continue;
+                    }
+                    float wx = (tx + (fw * 0.5f)) * tw;
+                    float wy = (ty + (fh * 0.5f)) * th;
+                    samples++;
+                    String reason = BaseBuilding.placementFailureReasonAt(unitType, wx, wy, this.aiController);
+                    if (reason != null) {
+                        if (firstReason == null) {
+                            firstReason = reason;
+                        }
+                        continue;
+                    }
+                    placeOk++;
+                    // 海军不受前后距离限制，但盟友水面网格已经成排的位置就不去叠了。
+                    if (RWX_ALLY_GRID && rwxAllyPlanPenaltyAt(tx, ty) >= 2.0f) {
+                        allySkip++;
+                        continue;
+                    }
+                    if (rwxNavalAuditLeft <= 0) {
+                        rwxLogNavalLoc(unitType, maxRadius, samples, placeOk, allySkip, auditReject,
+                                firstReason, true);
+                        return null;
+                    }
+                    if (!rwxAuditPlacementAt(unitType, tx, ty, footprint, UnitMovementType.WATER)) {
+                        auditReject++;
+                        continue;
+                    }
+                    PointF out = new PointF();
+                    out.a(wx, wy);
+                    return out;
                 }
-                float wx = (tx + (fw * 0.5f)) * tw;
-                float wy = (ty + (fh * 0.5f)) * th;
-                if (!BaseBuilding.canBuildingBePlacedAt(unitType, wx, wy, this.aiController)) {
-                    continue;
-                }
-                // 海军不受前后距离限制，但盟友水面网格已经成排的位置就不去叠了。
-                if (RWX_ALLY_GRID && rwxAllyPlanPenaltyAt(tx, ty) >= 2.0f) {
-                    continue;
-                }
-                if (!rwxAuditPlacementAt(unitType, tx, ty, footprint, UnitMovementType.WATER)) {
-                    continue;
-                }
-                PointF out = new PointF();
-                out.a(wx, wy);
-                return out;
             }
+        } finally {
+            rwxAuditInNavalSearch = prevNaval;
         }
+        rwxLogNavalLoc(unitType, maxRadius, samples, placeOk, allySkip, auditReject, firstReason, false);
         return null;
+    }
+
+    private static int rwxNavalLocLogs = 0;
+
+    private static void rwxLogNavalLoc(UnitType unitType, int maxR, int samples, int placeOk,
+                                       int allySkip, int auditReject, String firstReason, boolean budgetOut) {
+        if (rwxNavalLocLogs >= 24) {
+            return;
+        }
+        rwxNavalLocLogs++;
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_NAVAL_LOC unit="
+                + (unitType == null ? "null" : unitType.getUnitTypeDescriptionShort())
+                + " maxR=" + maxR + " samples=" + samples + " placeOk=" + placeOk
+                + " allySkip=" + allySkip + " auditReject=" + auditReject
+                + " budgetOut=" + budgetOut
+                + " firstPlaceReason=" + (firstReason == null ? "-" : firstReason));
     }
 
     /* JADX INFO: renamed from: e */
@@ -1496,6 +1701,15 @@ public abstract class AIStrategyNode extends Serializable {
                 }
                 float wx = (s.tileX + (fw * 0.5f)) * tileW;
                 float wy = (s.tileY + (fh * 0.5f)) * tileH;
+                // 引擎对不能移动的建造者按「建造者中心 → 建筑中心」的直线距离校验建造半径
+                // （GameUI/validateBuildingPlacement：distanceSq <= f(unitType)^2），
+                // 比 FixedBuilderPlanner 的「建造者格 → 建筑矩形边」距离大最多约半个 footprint；
+                // 不按真实中心距过滤的话，大 footprint 建筑会下单成功但被引擎静默拒放、反复重试。
+                float rwxDx = wx - u.posX;
+                float rwxDy = wy - u.posY;
+                if ((rwxDx * rwxDx) + (rwxDy * rwxDy) > rangePx * rangePx) {
+                    continue;
+                }
                 if (!BaseBuilding.canBuildingBePlacedAt(unitType, wx, wy, this.aiController)) {
                     continue;
                 }
@@ -1521,6 +1735,161 @@ public abstract class AIStrategyNode extends Serializable {
     }
 
     private static int rwxFixedLogs = 0;
+    private static int rwxFixedNavalLogs = 0;
+
+    /**
+     * 建筑型（固定）建造者的海军建造网格：以固定建造者自身为中心，只在水面格上按 footprint
+     * 铺点阵，半径受 {@code builder.f(unitType)} 硬约束。
+     *
+     * <p>用户要求：固定建造者周围有水域、且塞得下它能造的海军工厂时，就应该能建。
+     * 旧实现里海军建筑只走 {@link #rwxFindNavalBuildLocation}（以基地中心为圆心扫），
+     * 既不看固定建造者的建造半径，也不按固定建造者手边的水域排网格；实机日志里
+     * 固定建造者（人机安东星基地 / MC基地B / 迷你基地A，range=500px/25t）只造过陆地建筑，
+     * 海军工厂搜索 placeOk=0（firstPlaceReason={3}）。
+     *
+     * <p>水面判定用 WATER 通行图：{@code pe.a(waterMap,x,y)==false} 才是「水面且无建筑」，
+     * 与 {@code BaseBuilding.a(...)} 返回 {3} 的判据完全一致；候选还要过引擎落点校验
+     * （canBuildingBePlacedAt）与水面寻路审计（rwxAuditPlacementAt(..., WATER, bx, by)）。
+     * 命中时把建造者记进 {@link #rwxFixedBuilderForLocation}，下命令时优先用它。
+     */
+    private PointF rwxFixedBuilderNavalBuildLocation(UnitType unitType) {
+        this.rwxFixedBuilderForLocation = null;
+        GameEngine ge = GameEngine.getInstance();
+        if (ge == null || ge.tileMap == null || ge.pathfindingEngine == null) {
+            return null;
+        }
+        if (!rwxNavalTerritoryReady()) {
+            return null;
+        }
+        com.corrodinggames.rts.game.map.TileMap tm = ge.tileMap;
+        final float tileW = tm.tileWorldSizeX;
+        final float tileH = tm.tileWorldSizeY;
+        if (tileW <= 0.0f || tileH <= 0.0f) {
+            return null;
+        }
+        int[] fwfh = rwxFootprintOf(unitType);
+        final int fw = fwfh[0];
+        final int fh = fwfh[1];
+        final int role = rwxRoleOf(unitType);
+        final com.corrodinggames.rts.gameFramework.path.PathEngine pe = ge.pathfindingEngine;
+        final com.corrodinggames.rts.gameFramework.pathfinding.PathCostMap waterMap =
+                pe.a(UnitMovementType.WATER);
+        final io.github.rwx.ai.layout.FixedBuilderPlanner.TileProbe probe =
+                new io.github.rwx.ai.layout.FixedBuilderPlanner.TileProbe() {
+                    @Override
+                    public boolean isBlocked(int tileX, int tileY) {
+                        if (waterMap != null) {
+                            return pe.a(waterMap, tileX, tileY);
+                        }
+                        return pe.isTileBlockedForMovement(UnitMovementType.WATER, tileX, tileY);
+                    }
+                };
+        BaseUnit[] units = this.aiController.rwxTeamUnits();
+        int size = Math.min(this.aiController.rwxSnapSize, units.length);
+        int tried = 0;
+        int builders = 0;
+        int spotsTotal = 0;
+        String firstReason = null;
+        boolean prevNaval = rwxAuditInNavalSearch;
+        rwxAuditInNavalSearch = true;
+        rwxNavalAuditLeft = RWX_NAVAL_AUDIT_MAX;
+        try {
+            for (int i = 0; i < size; i++) {
+                if (tried >= RWX_FIXED_TRIES) {
+                    break;
+                }
+                BaseUnit u = units[i];
+                if (u == null || u.isDead || !u.isAlive() || u.team != this.aiController) {
+                    continue;
+                }
+                if (!rwxIsFixedBuilder(u)) {
+                    continue;
+                }
+                if (!(u instanceof com.corrodinggames.rts.game.units.OrderableUnit)) {
+                    continue;
+                }
+                UnitType bt = u.r();
+                if (bt == null || !bt.m()) {
+                    continue;
+                }
+                if (bt instanceof CustomUnitConfig && ((CustomUnitConfig) bt).disableUse) {
+                    continue;
+                }
+                com.corrodinggames.rts.game.units.OrderableUnit builder =
+                        (com.corrodinggames.rts.game.units.OrderableUnit) u;
+                if (!builder.canUseActionForUnitType(unitType, true)) {
+                    continue;
+                }
+                float rangePx = u.f(unitType);
+                if (rangePx <= 0.0f) {
+                    continue;
+                }
+                float rangeTiles = rangePx / Math.min(tileW, tileH);
+                builders++;
+                int bx = (int) (u.posX / tileW);
+                int by = (int) (u.posY / tileH);
+                float[] dir = rwxFrontDirTiles(u.posX, u.posY);
+                java.util.List<io.github.rwx.ai.layout.FixedBuilderPlanner.Spot> spots =
+                        io.github.rwx.ai.layout.FixedBuilderPlanner.plan(bx, by, rangeTiles,
+                                fw, fh, 1, role, dir[0], dir[1], probe, RWX_FIXED_SPOTS);
+                if (spots.isEmpty()) {
+                    continue;
+                }
+                spotsTotal += spots.size();
+                for (io.github.rwx.ai.layout.FixedBuilderPlanner.Spot s : spots) {
+                    if (tried++ >= RWX_FIXED_TRIES) {
+                        break;
+                    }
+                    float wx = (s.tileX + (fw * 0.5f)) * tileW;
+                    float wy = (s.tileY + (fh * 0.5f)) * tileH;
+                    // 同 rwxFixedBuilderBuildLocation：引擎按「建造者中心 → 建筑中心」校验建造半径，
+                    // 必须按真实中心距过滤（rectDist 会低估半个 footprint，大船坞会被引擎静默拒放）。
+                    float rwxDx = wx - u.posX;
+                    float rwxDy = wy - u.posY;
+                    if ((rwxDx * rwxDx) + (rwxDy * rwxDy) > rangePx * rangePx) {
+                        continue;
+                    }
+                    String reason = BaseBuilding.placementFailureReasonAt(unitType, wx, wy, this.aiController);
+                    if (reason != null) {
+                        if (firstReason == null) {
+                            firstReason = reason;
+                        }
+                        continue;
+                    }
+                    if (!rwxAuditPlacementAt(unitType, s.tileX, s.tileY, fwfh,
+                            UnitMovementType.WATER, bx, by)) {
+                        if (firstReason == null) {
+                            firstReason = "audit";
+                        }
+                        continue;
+                    }
+                    this.rwxFixedBuilderForLocation = builder;
+                    if (rwxFixedNavalLogs < 24) {
+                        rwxFixedNavalLogs++;
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FIXED_BUILD unit="
+                                + unitType.getUnitTypeDescriptionShort()
+                                + " builder=" + bt.getUnitTypeDescriptionShort()
+                                + " range=" + ((int) rangePx) + "px/" + ((int) rangeTiles) + "t"
+                                + " naval=1 at=" + s.tileX + "," + s.tileY + " ring=" + s.ring
+                                + " d=" + s.rectDist
+                                + " speed=" + builder.getMoveSpeed());
+                    }
+                    return new PointF(wx, wy);
+                }
+            }
+        } finally {
+            rwxAuditInNavalSearch = prevNaval;
+        }
+        if (builders > 0 && rwxFixedNavalLogs < 24) {
+            rwxFixedNavalLogs++;
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_FIXED_NAVAL_FAIL unit="
+                    + unitType.getUnitTypeDescriptionShort()
+                    + " builders=" + builders + " spots=" + spotsTotal
+                    + " tried=" + tried
+                    + " firstReason=" + (firstReason == null ? "-" : firstReason));
+        }
+        return null;
+    }
 
     public PointF findBuildLocation(UnitType unitType) {
         // 每次重新定位都清掉「上次选中的固定建造者」，避免后续普通建造误用它。
@@ -1530,6 +1899,22 @@ public abstract class AIStrategyNode extends Serializable {
         // 只能建在资源池上的建筑（矿场一类）不走分区，交给旧逻辑贴资源点放；
         // 海军/水面工厂走独立的水面搜索：不受基地范围和前后分层限制，用 WATER 通行图审查。
         if (RWX_GRID_PLAN && unitType != UnitTypeEnum.seaFactory && RwxFactoryKind.isNaval(unitType)) {
+            // 先试固定建造者的海军网格：以固定建造者自身为中心、只取水面格，半径受其
+            // 建造半径约束（周围有水域且塞得下它造的海军工厂就能建）；找不到再退回
+            // 以基地中心为圆心的水面搜索。
+            if (RWX_FIXED_BUILDER) {
+                PointF rwxFixedNaval = rwxFixedBuilderNavalBuildLocation(unitType);
+                if (rwxFixedNaval != null) {
+                    return rwxFixedNaval;
+                }
+                // 场上没有能移动的建造者能干这活时，基地中心的水面搜索落点只能交给
+                // 固定建造者；固定建造者够不着的落点会被引擎静默拒放（AI 每 ~10 tick
+                // 重下一单、建筑永远不出现）。固定建造者自己的水面网格已经按真实
+                // 中心距筛过一遍，这里直接交给兜底（围着建造者找水面）。
+                if (!rwxHasMobileBuilderFor(unitType)) {
+                    return null;
+                }
+            }
             // 只走水面搜索；返回 null 表示占领区未成型或没有合格水面，
             // 不能再退回下面的陆地随机落点，否则海军工厂会被盖到岸上。
             return rwxFindNavalBuildLocation(unitType);
@@ -1619,10 +2004,11 @@ public abstract class AIStrategyNode extends Serializable {
                                     } else {
                                         fRandomFloatInRange += Utility.randomFloatInRange(-150.0f, 150.0f);
                                     }
-                                    tempPointList.clear();
-                                    gameEngine.gameUI.drawUnitMovePreview(orderableUnit, f2, f3, fRandomFloatInRange, fRandomFloatInRange2, false, tempPointList, (BaseUnit) null);
-                                    if (tempPointList.size() > 0) {
-                                        PointF pointF2 = (PointF) tempPointList.get(0);
+                                    ArrayList rwxTempPointList = tempPointList.get();
+                                    rwxTempPointList.clear();
+                                    gameEngine.gameUI.drawUnitMovePreview(orderableUnit, f2, f3, fRandomFloatInRange, fRandomFloatInRange2, false, rwxTempPointList, (BaseUnit) null);
+                                    if (rwxTempPointList.size() > 0) {
+                                        PointF pointF2 = (PointF) rwxTempPointList.get(0);
                                         pointF.a(pointF2.x, pointF2.y);
                                         z = true;
                                     } else {

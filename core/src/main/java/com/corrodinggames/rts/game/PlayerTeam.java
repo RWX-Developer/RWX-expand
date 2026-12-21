@@ -1854,14 +1854,35 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
         GameEngine gameEngine = GameEngine.getInstance();
         TEAM_ALL.updateTeam(f);
         TEAM_UNKNOWN.updateTeam(f);
+        // RWX：AI 每队决策并行 + 命令缓冲。网络局走原串行路径，避免命令时序变化。
+        boolean rwxParallelAi = io.github.rwx.ai.RwxAiParallel.USE
+                && !gameEngine.networkEngine.networkGameActive;
+        if (rwxParallelAi) {
+            rwxEnsureSnapshots();
+            ArrayList<PlayerTeam> rwxAiTeams = new ArrayList<PlayerTeam>();
+            for (int i = 0; i < TEAM_NEUTRAL; i++) {
+                PlayerTeam rwxTeam = teamColorArray[i];
+                if (rwxTeam instanceof AIController) {
+                    rwxAiTeams.add(rwxTeam);
+                } else if (rwxTeam != null) {
+                    long rwxTS = io.github.rwx.probe.RwxPerf.now();
+                    rwxTeam.updateTeam(f);
+                    io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_AI, rwxTS);
+                }
+            }
+            io.github.rwx.ai.RwxAiParallel.runAndMerge(rwxAiTeams, f);
+        }
         for (int i = 0; i < TEAM_NEUTRAL; i++) {
             PlayerTeam playerTeam = teamColorArray[i];
             if (playerTeam != null) {
-                long rwxTA = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_AI, io.github.rwx.probe.RwxPerf.now());
-                playerTeam.updateTeam(f);
-                rwxTA = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_AI, rwxTA);
+                if (!rwxParallelAi) {
+                    long rwxTA = io.github.rwx.probe.RwxPerf.now();
+                    playerTeam.updateTeam(f);
+                    io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_AI, rwxTA);
+                }
+                long rwxTD = io.github.rwx.probe.RwxPerf.now();
                 playerTeam.e(f);
-                io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_DEFECT, rwxTA);
+                io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TEAM_DEFECT, rwxTD);
                 if (!playerTeam.teamSurrenderTriggered && (surrenderVoteCount = getSurrenderVoteCount(playerTeam.teamColorId)) > 0) {
                     if (surrenderVoteCount >= getSurrenderEligibleCount(playerTeam.teamColorId)) {
                         d(playerTeam.teamColorId);

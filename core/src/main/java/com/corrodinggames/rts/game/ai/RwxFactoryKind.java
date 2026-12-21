@@ -278,6 +278,16 @@ public final class RwxFactoryKind {
         // 升级链只在建造评分里加权（hasFactoryConversion），不改角色。
         int role = roleFromProduced(air, land, water, produced.isEmpty(), buildingType.p(), canAttack,
                 isBuilder, buildsBuilders, false);
+        // RWX 2026-12-21：模组水面建筑（[movement] movementType:WATER）的 effectiveMovementType
+        // 会被解析器强制改成 NONE；产出单位在某些时机取不到原型/移动类型时，9×13 的 MC 船厂
+        // （MC海军工厂3）就被分到「防御/科技」，进陆地网格审计：整块落点在 LAND 通行图上都是水，
+        // 于是 no-egress reach=0->0 gap=0，MC 永远造不出船厂。自身配置声明建在水面上的建筑
+        // 一律按海军工厂处理，走水面落点搜索。
+        CustomUnitConfig selfCfg = rwxConfigOf(buildingType);
+        boolean selfWater = selfCfg != null && selfCfg.movementType == UnitMovementType.WATER;
+        if (selfWater && !isBuilder) {
+            role = BaseGridPlanner.ROLE_NAVAL_FACTORY;
+        }
         if (!precaching && roleLogCount < 200) {
             roleLogCount++;
             io.github.rwx.probe.RwxFullProbe.out("RWX_AI_ROLE unit="
@@ -286,6 +296,7 @@ public final class RwxFactoryKind {
                     + " water=" + water + " chain=" + chain[0] + " deep=" + chain[1]
                     + " conv=" + chain[2] + " dbuild=" + chain[3]
                     + " attack=" + canAttack + " p=" + buildingType.p()
+                    + " selfWater=" + selfWater
                     + " -> " + io.github.rwx.ai.layout.BaseLayoutPlan.roleName(role));
         }
         return role;
@@ -576,8 +587,8 @@ public final class RwxFactoryKind {
     /* ---------------- 开局选择器（选阵营 / 选专精） ---------------- */
 
     /** 开局选择器判定缓存。UnitType 是静态单例，WeakHashMap 不会拖住已卸载的模组类型。 */
-    private static final java.util.WeakHashMap<UnitType, Boolean> CHOOSER_CACHE =
-            new java.util.WeakHashMap<UnitType, Boolean>();
+    private static final java.util.Map<UnitType, Boolean> CHOOSER_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<UnitType, Boolean>());
 
     /**
      * 开局选择器：建筑型、带 {@code convertTo} 到<b>建筑</b>的动作、且自身没有任何非零造价的产出。

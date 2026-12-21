@@ -58,6 +58,244 @@ public class IniFile {
     /* JADX INFO: renamed from: e */
     public ArrayList errors = new ArrayList();
 
+    // ===== RWX：节继承（层叠覆盖） =====
+    /**
+     * 节继承约定：父节 {@code [core]}，子层节 {@code [core.1]}、{@code [core.2]}…
+     * （名字以 {@code .数字} 结尾、且去掉后缀的父节存在）。
+     *
+     * <p>语义是「层叠覆盖」：逻辑节 {@code core} 的生效内容 = {@code [core]} 的 key，
+     * 再按数字顺序叠加 {@code [core.1]}、{@code [core.2]}…（后面的覆盖前面的；
+     * {@code [core.1.2]} 排在 {@code [core.1]} 之后、{@code [core.2]} 之前）。
+     * 子层节只写差异 key，不单独出现在节枚举/解析器里；所有既有读取入口仍按
+     * 逻辑节名读取，自动看到叠加后的结果。`copyFrom` 继续负责整文件复用，两者正交。
+     *
+     * <p>{@link #sections} 保留原始节表（含子层节）；{@link #rwxResolvedSections}
+     * 是按需求值后的生效节表（子层已折叠进逻辑节、子层本身不在这里）。
+     */
+    private LinkedHashMap<String, LinkedHashMap<String, String>> rwxResolvedSections;
+    /** 生效节 key 的来源节名（"逻辑节:key" -> 原始节名），用于调试/未使用 key 报错。 */
+    private HashMap<String, String> rwxResolvedOrigin;
+    /** 原始节表被 parse/merge/setValue 改动后置脏，下次读取重新求值。 */
+    private boolean rwxResolvedDirty = true;
+
+    private LinkedHashMap<String, LinkedHashMap<String, String>> rwxResolvedSections() {
+        if (!this.rwxResolvedDirty && this.rwxResolvedSections != null) {
+            return this.rwxResolvedSections;
+        }
+        rwxResolveInheritance();
+        return this.rwxResolvedSections;
+    }
+
+    /** 生效节 section 里的 key 实际由哪个原始节提供（父节或子层节）；未定义返回 null。 */
+    public String rwxOriginOf(String section, String key) {
+        rwxResolvedSections();
+        return this.rwxResolvedOrigin == null ? null : this.rwxResolvedOrigin.get(section + ":" + key);
+    }
+
+    /** 该原始节名是否是某个已存在父节的子层（[parent.N]）。 */
+    public boolean rwxIsInheritanceLayer(String section) {
+        if (section == null) {
+            return false;
+        }
+        Map<String, RwxLayerInfo> memo = new HashMap<String, RwxLayerInfo>();
+        RwxLayerInfo info = rwxLayerInfoOf(section, memo);
+        return info != null && info.path.length > 0;
+    }
+
+    private static final class RwxLayerInfo {
+        final String root;
+        final int[] path;
+
+        RwxLayerInfo(String root, int[] path) {
+            this.root = root;
+            this.path = path;
+        }
+    }
+
+    private static boolean rwxIsDigits(String s) {
+        if (s == null || s.length() == 0) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String rwxLayerName(String base, int[] segs, int count) {
+        if (count <= 0) {
+            return base;
+        }
+        StringBuilder sb = new StringBuilder(base);
+        for (int i = 0; i < count; i++) {
+            sb.append('.').append(segs[i]);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 计算原始节 name 的根节与层路径：把末尾的 {@code .数字} 段逐段剥掉，
+     * 在剩下的前缀里找最近一个「原始节表里存在」的节作为祖先。
+     * 找不到祖先（例如 {@code [canBuild_DR.yang Tank]} 这种名字里带点但后缀不是数字，
+     * 或只有 {@code [foo.1]} 没有 {@code [foo]}）时按普通节处理（root=name，path 为空）。
+     */
+    private RwxLayerInfo rwxLayerInfoOf(String name, Map<String, RwxLayerInfo> memo) {
+        RwxLayerInfo cached = memo.get(name);
+        if (cached != null) {
+            return cached;
+        }
+        String base = name;
+        ArrayList<Integer> segsRev = new ArrayList<Integer>();
+        while (true) {
+            int dot = base.lastIndexOf('.');
+            if (dot <= 0 || dot >= base.length() - 1) {
+                break;
+            }
+            String suffix = base.substring(dot + 1);
+            if (!rwxIsDigits(suffix)) {
+                break;
+            }
+            int v;
+            try {
+                v = Integer.parseInt(suffix);
+            } catch (NumberFormatException e) {
+                break;
+            }
+            if (v < 0) {
+                break;
+            }
+            segsRev.add(Integer.valueOf(v));
+            base = base.substring(0, dot);
+        }
+        if (segsRev.isEmpty()) {
+            RwxLayerInfo info = new RwxLayerInfo(name, new int[0]);
+            memo.put(name, info);
+            return info;
+        }
+        int n = segsRev.size();
+        int[] segs = new int[n];
+        for (int i = 0; i < n; i++) {
+            segs[i] = segsRev.get(n - 1 - i).intValue();
+        }
+        for (int count = n - 1; count >= 0; count--) {
+            String cand = rwxLayerName(base, segs, count);
+            if (cand.equals(name) || !this.sections.containsKey(cand)) {
+                continue;
+            }
+            RwxLayerInfo parent = rwxLayerInfoOf(cand, memo);
+            int extra = n - count;
+            int[] path = new int[parent.path.length + extra];
+            System.arraycopy(parent.path, 0, path, 0, parent.path.length);
+            for (int j = 0; j < extra; j++) {
+                path[parent.path.length + j] = segs[count + j];
+            }
+            RwxLayerInfo info = new RwxLayerInfo(parent.root, path);
+            memo.put(name, info);
+            return info;
+        }
+        RwxLayerInfo info = new RwxLayerInfo(name, new int[0]);
+        memo.put(name, info);
+        return info;
+    }
+
+    private static int rwxCompareLayerPath(int[] a, int[] b) {
+        int n = Math.min(a.length, b.length);
+        for (int i = 0; i < n; i++) {
+            if (a[i] != b[i]) {
+                return a[i] < b[i] ? -1 : 1;
+            }
+        }
+        return Integer.compare(a.length, b.length);
+    }
+
+    private void rwxResolveInheritance() {
+        this.rwxResolvedDirty = false;
+        LinkedHashMap<String, LinkedHashMap<String, String>> resolved =
+                new LinkedHashMap<String, LinkedHashMap<String, String>>();
+        HashMap<String, String> origin = new HashMap<String, String>();
+        Map<String, RwxLayerInfo> infoMap = new HashMap<String, RwxLayerInfo>();
+        ArrayList<String> rootOrder = new ArrayList<String>();
+        HashMap<String, ArrayList<String>> layersByRoot = new HashMap<String, ArrayList<String>>();
+        for (String name : this.sections.keySet()) {
+            RwxLayerInfo info = rwxLayerInfoOf(name, infoMap);
+            if (info.path.length == 0) {
+                rootOrder.add(name);
+            } else {
+                ArrayList<String> list = layersByRoot.get(info.root);
+                if (list == null) {
+                    list = new ArrayList<String>();
+                    layersByRoot.put(info.root, list);
+                }
+                list.add(name);
+            }
+        }
+        for (int ri = 0; ri < rootOrder.size(); ri++) {
+            String root = rootOrder.get(ri);
+            LinkedHashMap<String, String> eff = new LinkedHashMap<String, String>();
+            LinkedHashMap<String, String> rootMap = this.sections.get(root);
+            if (rootMap != null) {
+                for (Map.Entry<String, String> e : rootMap.entrySet()) {
+                    eff.put(e.getKey(), e.getValue());
+                    origin.put(root + ":" + e.getKey(), root);
+                }
+            }
+            ArrayList<String> layers = layersByRoot.get(root);
+            if (layers != null && !layers.isEmpty()) {
+                final Map<String, RwxLayerInfo> sortInfo = infoMap;
+                Collections.sort(layers, new Comparator<String>() {
+                    @Override
+                    public int compare(String a, String b) {
+                        RwxLayerInfo ia = sortInfo.get(a);
+                        RwxLayerInfo ib = sortInfo.get(b);
+                        if (ia == null || ib == null) {
+                            return 0;
+                        }
+                        return rwxCompareLayerPath(ia.path, ib.path);
+                    }
+                });
+                for (int li = 0; li < layers.size(); li++) {
+                    String layerName = layers.get(li);
+                    LinkedHashMap<String, String> lm = this.sections.get(layerName);
+                    if (lm == null) {
+                        continue;
+                    }
+                    for (Map.Entry<String, String> e : lm.entrySet()) {
+                        eff.put(e.getKey(), e.getValue());
+                        origin.put(root + ":" + e.getKey(), layerName);
+                    }
+                }
+            }
+            resolved.put(root, eff);
+        }
+        this.rwxResolvedSections = resolved;
+        this.rwxResolvedOrigin = origin;
+    }
+
+    /** 写入目标原始节：生效节里的 key 若来自某个子层，就改在定义它的那一层（保持覆盖关系）。 */
+    private void rwxSetValueInternal(String str, String str2, String str3) {
+        rwxResolvedSections();
+        String origin = this.rwxResolvedOrigin == null ? null : this.rwxResolvedOrigin.get(str + ":" + str2);
+        String target = origin != null ? origin : str;
+        LinkedHashMap linkedHashMap = (LinkedHashMap) this.sections.get(target);
+        if (linkedHashMap == null) {
+            linkedHashMap = new LinkedHashMap();
+            this.sections.put(target, linkedHashMap);
+        }
+        linkedHashMap.put(str2, str3);
+        if (origin != null) {
+            // 节结构没变（只是改了已存在 key 的值），同步更新生效视图即可，避免整表重算
+            LinkedHashMap<String, String> eff = this.rwxResolvedSections == null ? null : this.rwxResolvedSections.get(str);
+            if (eff != null) {
+                eff.put(str2, str3);
+            }
+        } else {
+            this.rwxResolvedDirty = true;
+        }
+    }
+
     /* JADX INFO: renamed from: a */
     public void enableStrict() {
         this.strict = true;
@@ -81,11 +319,12 @@ public class IniFile {
         if (!this.trackReads) {
             throw new RuntimeException("Not tracking reads");
         }
-        for (String str : this.sections.keySet()) {
+        LinkedHashMap<String, LinkedHashMap<String, String>> rwxEff = rwxResolvedSections();
+        for (String str : rwxEff.keySet()) {
             if (str == null || !str.startsWith("template_")) {
                 boolean z = false;
                 String str2 = null;
-                Map<String, String> map = this.sections.get(str);
+                Map<String, String> map = rwxEff.get(str);
                 for (String str3 : map.keySet()) {
                     if (str3 == null || (!str3.startsWith("@define ") && !str3.startsWith("@global "))) {
                         if (!this.usedKeys.contains(str + ":" + str3)) {
@@ -102,7 +341,7 @@ public class IniFile {
                     }
                 }
                 if (str2 != null) {
-                    if (z || this.sections.size() == 1) {
+                    if (z || rwxEff.size() == 1) {
                         throw new RuntimeException(str2);
                     }
                     throw new RuntimeException(this.fileName + ": No keys in section: [" + str + "] were used (is this section named correctly?)");
@@ -115,8 +354,9 @@ public class IniFile {
     public int getHash() {
         try {
             MessageDigest messageDigest = MessageDigest.getInstance("MD5");
-            for (String str : this.sections.keySet()) {
-                Map<String, String> map = this.sections.get(str);
+            LinkedHashMap<String, LinkedHashMap<String, String>> rwxEff = rwxResolvedSections();
+            for (String str : rwxEff.keySet()) {
+                Map<String, String> map = rwxEff.get(str);
                 for (String str2 : map.keySet()) {
                     messageDigest.update((str + ":" + str2 + ":" + ((String) map.get(str2))).getBytes("UTF-8"));
                 }
@@ -272,6 +512,7 @@ public class IniFile {
             }
         } finally {
             bufferedReader.close();
+            this.rwxResolvedDirty = true;
         }
     }
 
@@ -286,7 +527,7 @@ public class IniFile {
 
     /* JADX INFO: renamed from: b */
     public String getValue(String str, String str2) {
-        Map map = (Map) this.sections.get(str);
+        Map map = (Map) rwxResolvedSections().get(str);
         if (map == null) {
             return null;
         }
@@ -295,7 +536,7 @@ public class IniFile {
 
     /* JADX INFO: renamed from: a */
     private String getValueOrThrow(String str, String str2, boolean z) {
-        Map map = (Map) this.sections.get(str);
+        Map map = (Map) rwxResolvedSections().get(str);
         if (map == null) {
             if (!z) {
                 throw new RuntimeException("Could not find section: [" + str + "] in configuration file");
@@ -833,14 +1074,11 @@ public class IniFile {
         if (this.strict) {
             throw new RuntimeException("locked changes");
         }
-        LinkedHashMap linkedHashMap = (LinkedHashMap) this.sections.get(str);
-        if (linkedHashMap == null) {
-            linkedHashMap = new LinkedHashMap();
-            this.sections.put(str, linkedHashMap);
+        Map<String, String> eff = rwxResolvedSections().get(str);
+        if (eff != null && eff.get(str2) != null) {
+            return;
         }
-        if (linkedHashMap.get(str2) == null) {
-            linkedHashMap.put(str2, str3);
-        }
+        rwxSetValueInternal(str, str2, str3);
     }
 
     /* JADX INFO: renamed from: e */
@@ -848,12 +1086,7 @@ public class IniFile {
         if (this.strict) {
             throw new RuntimeException("locked changes");
         }
-        LinkedHashMap linkedHashMap = (LinkedHashMap) this.sections.get(str);
-        if (linkedHashMap == null) {
-            linkedHashMap = new LinkedHashMap();
-            this.sections.put(str, linkedHashMap);
-        }
-        linkedHashMap.put(str2, str3);
+        rwxSetValueInternal(str, str2, str3);
     }
 
     /* JADX INFO: renamed from: a */
@@ -861,8 +1094,12 @@ public class IniFile {
         if (this.strict) {
             throw new RuntimeException("locked changes");
         }
-        for (String str : iniFile.sections.keySet()) {
-            LinkedHashMap<String, String> linkedHashMap = (LinkedHashMap) iniFile.sections.get(str);
+        // RWX：源文件按「生效视图」（已叠加其自身子层）扁平合并进本文件的根节：
+        // 源文件的子层（[core.1]）不写入本文件，避免父文件子层反过来盖住本文件自己的根节；
+        // 本文件已有的 key 优先，源文件只补缺。本文件自己的子层在本文件求值时再叠加。
+        LinkedHashMap<String, LinkedHashMap<String, String>> srcEff = iniFile.rwxResolvedSections();
+        for (String str : srcEff.keySet()) {
+            LinkedHashMap<String, String> linkedHashMap = srcEff.get(str);
             if (!getBoolean(str, "@copyFrom_skipThisSection", (Boolean) false).booleanValue()) {
                 LinkedHashMap linkedHashMap2 = (LinkedHashMap) this.sections.get(str);
                 if (linkedHashMap2 == null) {
@@ -876,6 +1113,7 @@ public class IniFile {
                 }
             }
         }
+        this.rwxResolvedDirty = true;
     }
 
     /* JADX INFO: renamed from: a */
@@ -935,8 +1173,9 @@ public class IniFile {
     /* JADX INFO: renamed from: c */
     public FastArrayList<String> getSectionsWithKey(String str) {
         FastArrayList fastArrayList = new FastArrayList();
-        for (String str2 : this.sections.keySet()) {
-            if (((Map) this.sections.get(str2)).get(str) != null) {
+        LinkedHashMap<String, LinkedHashMap<String, String>> rwxEff = rwxResolvedSections();
+        for (String str2 : rwxEff.keySet()) {
+            if (((Map) rwxEff.get(str2)).get(str) != null) {
                 fastArrayList.add(str2);
             }
         }
@@ -946,8 +1185,9 @@ public class IniFile {
     /* JADX INFO: renamed from: d */
     public FastArrayList<String> getSectionsWithKeyStartingWith(String str) {
         FastArrayList fastArrayList = new FastArrayList();
-        for (String str2 : this.sections.keySet()) {
-            Map map = (Map) this.sections.get(str2);
+        LinkedHashMap<String, LinkedHashMap<String, String>> rwxEff = rwxResolvedSections();
+        for (String str2 : rwxEff.keySet()) {
+            Map map = (Map) rwxEff.get(str2);
             Iterator it = map.keySet().iterator();
             while (true) {
                 if (it.hasNext()) {
@@ -966,13 +1206,14 @@ public class IniFile {
 
     /* JADX INFO: renamed from: d */
     public LinkedHashMap getSectionsMap() {
-        return this.sections;
+        // RWX：返回生效视图（子层已折叠进逻辑节）。调用方只读遍历；写请走 setValue/setValueIfMissing。
+        return rwxResolvedSections();
     }
 
     /* JADX INFO: renamed from: k */
     public FastArrayList<String> getKeysStartingWith(String str, String str2) {
         FastArrayList fastArrayList = new FastArrayList();
-        Map<String, String> map = this.sections.get(str);
+        Map<String, String> map = rwxResolvedSections().get(str);
         if (map != null) {
             for (String str3 : map.keySet()) {
                 if (str3.startsWith(str2) && !"IGNORE".equals(map.get(str3))) {
@@ -986,7 +1227,7 @@ public class IniFile {
     /* JADX INFO: renamed from: f */
     public FastArrayList getKeysStartingWithTwoPrefixes(String str, String str2, String str3) {
         FastArrayList fastArrayList = new FastArrayList();
-        Map<String, String> map = (Map) this.sections.get(str);
+        Map<String, String> map = (Map) rwxResolvedSections().get(str);
         if (map != null) {
             for (String str4 : map.keySet()) {
                 if (str4.startsWith(str2) || str4.startsWith(str3)) {
@@ -999,7 +1240,7 @@ public class IniFile {
 
     /* JADX INFO: renamed from: l */
     public boolean hasKeyStartingWith(String str, String str2) {
-        Map map = (Map) this.sections.get(str);
+        Map map = (Map) rwxResolvedSections().get(str);
         if (map != null) {
             Iterator it = map.keySet().iterator();
             while (it.hasNext()) {
@@ -1015,7 +1256,7 @@ public class IniFile {
     /* JADX INFO: renamed from: e */
     public FastArrayList<String> getSectionsStartingWith(String str) {
         FastArrayList fastArrayList = new FastArrayList();
-        for (String str2 : this.sections.keySet()) {
+        for (String str2 : rwxResolvedSections().keySet()) {
             if (str2.startsWith(str) && isSectionNotEmpty(str2)) {
                 fastArrayList.add(str2);
             }
@@ -1026,7 +1267,7 @@ public class IniFile {
     /* JADX INFO: renamed from: m */
     public FastArrayList<String> getSectionsStartingWithOr(String str, String str2) {
         FastArrayList fastArrayList = new FastArrayList();
-        for (String str3 : this.sections.keySet()) {
+        for (String str3 : rwxResolvedSections().keySet()) {
             if (str3.startsWith(str) || str3.startsWith(str2)) {
                 if (isSectionNotEmpty(str3)) {
                     fastArrayList.add(str3);
@@ -1038,7 +1279,7 @@ public class IniFile {
 
     /* JADX INFO: renamed from: f */
     public boolean hasSection(String str) {
-        if (this.sections.get(str) != null) {
+        if (rwxResolvedSections().get(str) != null) {
             return true;
         }
         return false;
@@ -1046,7 +1287,7 @@ public class IniFile {
 
     /* JADX INFO: renamed from: g */
     public boolean isSectionNotEmpty(String str) {
-        Map<String, String> map = this.sections.get(str);
+        Map<String, String> map = rwxResolvedSections().get(str);
         if (map == null) {
             return false;
         }

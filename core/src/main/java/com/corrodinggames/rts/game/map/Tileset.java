@@ -90,6 +90,12 @@ public class Tileset {
     /* JADX INFO: renamed from: w */
     int cachedRectIndex = -1;
 
+    // RWX：图集装箱时要逐 tile 检查源纹理是否带 alpha；GPU 纹理取像素有锁/读回成本，
+    // 且同一张 tileset 在一局里会被多次重扫（rebuildTileAtlases 两遍）、跨局也会重复。
+    // 这里按 tile 缓存三态：0=未算，1=不透明，2=带 alpha。
+    private byte[] rwxTileOpaqueState;
+    private static final Rect rwxAlphaRect = new Rect();
+
     public Tileset(TileMap tileMap, String str, int i) throws MapLoadException {
         this.tileMap = tileMap;
         this.firstGid = i;
@@ -305,6 +311,35 @@ public class Tileset {
             this.columns = 1;
         }
         this.invColumns = 1.0f / this.columns;
+        this.rwxTileOpaqueState = null;
+    }
+
+    /**
+     * RWX：该 tile 源像素是否完全不透明。结果按 tile 缓存，避免图集重建时反复锁/读纹理像素。
+     * 返回 false 也表示「未知/带 alpha」，调用方仍需走原逐像素检查或按带 alpha 处理。
+     */
+    byte rwxTileAlphaState(int localIndex) {
+        if (this.tilesetBitmap == null || this.columns <= 0) {
+            return 0;
+        }
+        if (this.rwxTileOpaqueState == null) {
+            int rows = this.tilesetBitmap.l() / this.tileStridePixelsY;
+            this.rwxTileOpaqueState = new byte[this.columns * Math.max(1, rows)];
+        }
+        if (localIndex < 0 || localIndex >= this.rwxTileOpaqueState.length) {
+            return 0;
+        }
+        byte state = this.rwxTileOpaqueState[localIndex];
+        if (state == 0) {
+            computeTileRect(localIndex, rwxAlphaRect);
+            state = TileAtlasCache.hasTransparencyInRect(this.tilesetBitmap, rwxAlphaRect) ? (byte) 2 : (byte) 1;
+            this.rwxTileOpaqueState[localIndex] = state;
+        }
+        return state;
+    }
+
+    boolean isTileOpaque(int localIndex) {
+        return rwxTileAlphaState(localIndex) == 1;
     }
 
     /* JADX INFO: renamed from: a */

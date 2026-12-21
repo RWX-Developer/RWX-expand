@@ -1069,9 +1069,12 @@ public abstract class GameEngine {
     /* JADX INFO: renamed from: c */
     public static void logError(String str) {
         if (isAndroidPlatform()) {
+            // 安卓：经 GlobalLogger -> Timber -> FileLoggingTree，由 FileLoggingTree 按前缀分流到各分类日志文件
             GlobalLogger.INSTANCE.info("RustedWarfare", () -> str);
         } else {
             Log.b("RustedWarfare", str);
+            // RWX：桌面端引擎日志也按前缀分流（战斗/性能/全量/启动 -> 各自文件，其余仍走 logback 的 rwx.log）
+            io.github.rwx.log.RwxLog.route(str);
         }
     }
 

@@ -31,6 +31,35 @@ import java.io.IOException;
 /* JADX INFO: renamed from: com.corrodinggames.rts.game.f */
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/game/f.class */
 public class Projectile extends PositionedObject {
+    // RWX：抛射物视觉 LOD——屏幕投影太小时跳过阴影/glow、压缩 jitter 段数。
+    // 纯渲染侧裁剪，不影响模拟；-Drwx.projVisualLod=0 关闭。
+    public static final boolean RWX_PROJ_VISUAL_LOD = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_PROJ_VISUAL_LOD", "rwx.projVisualLod", true);
+    public static final int RWX_PROJ_SHADOW_MIN = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_PROJ_SHADOW_MIN", "rwx.projShadowMin", 4, 0, 200);
+    public static final int RWX_PROJ_GLOW_MIN = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_PROJ_GLOW_MIN", "rwx.projGlowMin", 6, 0, 200);
+    public static final int RWX_PROJ_JITTER_MIN = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_PROJ_JITTER_MIN", "rwx.projJitterMin", 8, 0, 200);
+
+    // RWX：两处 targetUnit 瞄准分支共用的静态 scratch（逻辑线程单线程调用，无分配）。
+    private static float rwxAimX;
+    private static float rwxAimY;
+    private static float rwxAimZ;
+    private static float rwxAimRadius;
+    private static boolean rwxAimBuilding;
+    private static boolean rwxAimShieldHigh;
+
+    private void rwxAimFromTarget() {
+        BaseUnit target = this.targetUnit;
+        rwxAimX = target.posX + this.trackOffsetX;
+        rwxAimY = target.posY + this.trackOffsetY;
+        rwxAimZ = target.posZ;
+        rwxAimRadius = target.radius;
+        rwxAimBuilding = target instanceof BaseBuilding;
+        rwxAimShieldHigh = target.shield > 10.0f + this.damage;
+    }
+
     /* JADX INFO: renamed from: g */
     public ProjectileTemplate template;
     /* JADX INFO: renamed from: h */
@@ -267,43 +296,190 @@ public class Projectile extends PositionedObject {
         bl = 0;
     }
 
+    // RWX：抛射物对象池。发射路径每次 `new Projectile(false)` 都会分配 ~100 字段对象并
+    // 注册进 GameObject 全局表；后期万单位对局每秒数百发，GC 压力可观。移除时把对象放回
+    // 池里，下次发射复用（重置全部字段 + 重新分配 objectId/注册表，语义等价于新建）。
+    // 注意：只池化「发射出去的抛射物」（Projectile.a 工厂 + 移除路径）；建造队列项是
+    // com.corrodinggames.rts.game.units.buildings.Projectile，另一套类，不受影响。
+    // -Drwx.projPool=0 关闭。
+    public static final boolean RWX_PROJ_POOL = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_PROJ_POOL", "rwx.projPool", true);
+    private static final int RWX_PROJ_POOL_MAX = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_PROJ_POOL_MAX", "rwx.projPoolMax", 2048, 0, 65536);
+    private static final java.util.ArrayDeque<Projectile> rwxPool = new java.util.ArrayDeque<Projectile>();
+    private boolean rwxPooled;
+    /** 池命中/新建统计（仅供诊断日志） */
+    public static int rwxPoolHits;
+    public static int rwxPoolMisses;
+
     public Projectile(boolean z) {
         super(z);
+        rwxResetFields();
+        if (!z) {
+            a.add(this);
+        }
+    }
+
+    /**
+     * 把所有实例字段（含 GameObject/PositionedObject 基类字段，objectId 除外）重置为
+     * 「刚 new 出来」的默认值。新建与池复用共用同一份，任何字段漏重置都会被
+     * ProjectilePoolResetTest 的反射逐字段比对抓到。
+     */
+    void rwxResetFields() {
+        // GameObject / PositionedObject
+        this.isDestroyed = false;
+        this.isStatic = false;
+        this.shouldDraw = false;
+        this.drawLayer = 2;
+        this.drawOrder = 0;
+        this.posX = 0.0f;
+        this.posY = 0.0f;
+        this.posZ = 0.0f;
+        this.ex = 0;
+        // Projectile
         this.template = ProjectileTemplate.a;
+        this.lifeTimer = 0.0f;
+        this.initialDelay = 0.0f;
+        this.sourceUnit = null;
         this.techLevel = (short) -1;
+        this.targetUnit = null;
+        this.hasFixedTarget = false;
+        this.targetX = 0.0f;
+        this.targetY = 0.0f;
+        this.targetZ = 0.0f;
+        this.parentProjectile = null;
         this.targetSpeed = -1.0f;
         this.acceleration = 0.1f;
+        this.speed = 0.0f;
+        this.velocityX = 0.0f;
+        this.velocityY = 0.0f;
+        this.velocityZ = 0.0f;
         this.renderScale = 2.0f;
         this.glowScale = -1.0f;
         this.renderShadow = true;
+        this.isInstantHit = false;
+        this.persistsAfterExplosion = false;
+        this.C = false;
+        this.isNuke = false;
+        this.isBeam = false;
+        this.maxLifeTime = 0.0f;
+        this.spawnEmitterOnHit = false;
         this.damageMultiplier = 1.0f;
+        this.randomSeed = 0.0f;
+        this.age = 0.0f;
+        this.trackOffsetX = 0.0f;
+        this.trackOffsetY = 0.0f;
+        this.renderJitter = false;
+        this.jitterTimer = 0.0f;
+        this.jitterOffsets = null;
         this.textureFrame = (short) -1;
         this.frameIndex = (short) -1;
         this.textureType = (short) 0;
         this.hasExploded = true;
+        this.T = false;
+        this.damage = 0.0f;
         this.removalComplete = false;
         this.explosionAnimTimer = 0.0f;
         this.explosionAnimDuration = 0.0f;
+        this.splashDamage = 0.0f;
+        this.explosionRadius = 0.0f;
+        this.damageEnemiesOnly = false;
         this.noFriendlyFire = false;
         this.canHitSubmerged = false;
         this.excludesAir = false;
         this.matchesTargetAltitude = true;
+        this.explodesOnTimerEnd = false;
+        this.pushForce = 0.0f;
+        this.pushBase = 0.0f;
         this.damageToBuildings = 1.0f;
         this.damageToAir = 1.0f;
         this.targetDamageMultiplier = 1.0f;
         this.splashDamageMultiplier = 1.0f;
         this.globalDamageMultiplier = 1.0f;
+        this.armourIgnore = 0.0f;
+        this.trackHitUnits = false;
+        this.hitUnits = null;
         this.color = aq;
+        this.isAreaDamage = false;
+        this.collidesWithTerrain = false;
+        this.followObject = null;
         this.followNodeIndex = -1;
+        this.followLastX = 0.0f;
+        this.followLastY = 0.0f;
+        this.followLastZ = 0.0f;
+        this.angle = 0.0f;
+        this.explosionSearchRadius = 0.0f;
+        this.aB = false;
+        this.fliesToPosition = false;
+        this.depth = 0;
+        this.animationSet = null;
+        this.retargetTimer = 0.0f;
+        this.autoRetarget = false;
+        this.isBallistic = false;
         this.minHeight = 40.0f;
         this.maxHeight = 60.0f;
         this.reachedApex = false;
         this.verticalVelocity = 2.0f;
+        this.hasTrail = false;
+        this.trailTimer = 0.0f;
+        this.explosionParticleTimer = 0.0f;
+        this.aP = null;
+        this.isSmallExplosion = false;
         this.playsHitSound = true;
+        this.hasHit = false;
+        this.removeRequested = false;
         this.renderAngle = 0.0f;
-        if (!z) {
-            a.add(this);
+        this.angleInitialized = false;
+        this.hitX = 0.0f;
+        this.hitY = 0.0f;
+        this.hitZ = 0.0f;
+        this.revealsFog = false;
+        this.visibilityChecked = false;
+        this.bj = null;
+        this.rwxPooled = false;
+    }
+
+    /** 从池里取一个可复用的抛射物，池空则新建（等价于原来的 new Projectile(false)）。 */
+    private static Projectile rwxObtain() {
+        if (RWX_PROJ_POOL) {
+            Projectile p = rwxPool.pollLast();
+            if (p != null) {
+                rwxPoolHits++;
+                // 复用前先断开旧注册，重置全部字段后再按新对象流程重新注册（objectId 重新分配）
+                p.objectId = 0L;
+                p.isDestroyed = false;
+                p.rwxResetFields();
+                p.registerTransferObject();
+                a.add(p);
+                return p;
+            }
+            rwxPoolMisses++;
         }
+        return new Projectile(false);
+    }
+
+    /** 移除后回收：只有确认没有外部引用（子抛射物/自定义缓存/拦截锁）时才入池。 */
+    private void rwxRelease() {
+        if (!RWX_PROJ_POOL || this.rwxPooled || rwxPool.size() >= RWX_PROJ_POOL_MAX) {
+            return;
+        }
+        // 子抛射物（拦截弹/分弹）会读 parentProjectile 的坐标；存在存活子体时不回收，
+        // 保持「父体被移除后子体仍读到最后位置」的原行为。
+        Object[] arr = a.a();
+        int n = a.size;
+        for (int i = 0; i < n; i++) {
+            Projectile other = (Projectile) arr[i];
+            if (other != this && other != null && other.parentProjectile == this) {
+                return;
+            }
+        }
+        // 清掉可能持有本对象引用的引擎缓存，避免复用时被旧持有者误认为「还活着」
+        if (this.sourceUnit instanceof com.corrodinggames.rts.game.units.custom.CustomUnit) {
+            ((com.corrodinggames.rts.game.units.custom.CustomUnit) this.sourceUnit).rwxClearCachedProjectile(this);
+        }
+        com.corrodinggames.rts.game.units.custom.hooks.ProjectileInterceptorHook.rwxClearLocks(this);
+        this.rwxPooled = true;
+        rwxPool.offerLast(this);
     }
 
     public static void a(BaseUnit baseUnit, BaseUnit baseUnit2, float f2, Projectile projectile, boolean z) {
@@ -700,7 +876,7 @@ public class Projectile extends PositionedObject {
     }
 
     public static Projectile a(BaseUnit baseUnit, float f2, float f3) {
-        Projectile projectile = new Projectile(false);
+        Projectile projectile = rwxObtain();
         projectile.sourceUnit = baseUnit;
         projectile.posX = f2;
         projectile.posY = f3;
@@ -740,6 +916,7 @@ public class Projectile extends PositionedObject {
         ProjectileObserverRegistry.end(this);
         a.remove(this);
         super.remove();
+        rwxRelease();
     }
 
     public float e() {
@@ -854,16 +1031,14 @@ public class Projectile extends PositionedObject {
         boolean z2 = false;
         boolean z3 = false;
         if (!this.fliesToPosition) {
-            float f13 = this.targetUnit.posX + this.trackOffsetX;
-            float f14 = this.targetUnit.posY + this.trackOffsetY;
-            float f15 = this.targetUnit.posZ;
-            angleBetweenPoints = Utility.getAngleBetweenPoints(this.posX, this.posY, f13, f14);
-            fDistanceSq = Utility.distanceSq(this.posX, this.posY, f13, f14);
-            f3 = f15;
+            rwxAimFromTarget();
+            angleBetweenPoints = Utility.getAngleBetweenPoints(this.posX, this.posY, rwxAimX, rwxAimY);
+            fDistanceSq = Utility.distanceSq(this.posX, this.posY, rwxAimX, rwxAimY);
+            f3 = rwxAimZ;
             f4 = f3 - this.posZ;
-            f12 = this.targetUnit.radius;
-            z2 = this.targetUnit instanceof BaseBuilding;
-            z3 = this.targetUnit.shield > 10.0f + this.damage;
+            f12 = rwxAimRadius;
+            z2 = rwxAimBuilding;
+            z3 = rwxAimShieldHigh;
         } else {
             float f16 = this.angle;
             if (this.parentProjectile != null) {
@@ -875,16 +1050,14 @@ public class Projectile extends PositionedObject {
                 f3 = f19;
                 f4 = f3 - this.posZ;
             } else if (this.targetUnit != null) {
-                float f20 = this.targetUnit.posX + this.trackOffsetX;
-                float f21 = this.targetUnit.posY + this.trackOffsetY;
-                float f22 = this.targetUnit.posZ;
-                angleBetweenPoints = Utility.getAngleBetweenPoints(this.posX, this.posY, f20, f21);
-                fDistanceSq = Utility.distanceSq(this.posX, this.posY, f20, f21);
-                f3 = f22;
+                rwxAimFromTarget();
+                angleBetweenPoints = Utility.getAngleBetweenPoints(this.posX, this.posY, rwxAimX, rwxAimY);
+                fDistanceSq = Utility.distanceSq(this.posX, this.posY, rwxAimX, rwxAimY);
+                f3 = rwxAimZ;
                 f4 = f3 - this.posZ;
-                f12 = this.targetUnit.radius;
-                z2 = this.targetUnit instanceof BaseBuilding;
-                z3 = this.targetUnit.shield > 10.0f + this.damage;
+                f12 = rwxAimRadius;
+                z2 = rwxAimBuilding;
+                z3 = rwxAimShieldHigh;
             } else if (this.hasFixedTarget) {
                 float f23 = this.targetX + this.trackOffsetX;
                 float f24 = this.targetY + this.trackOffsetY;
@@ -1649,6 +1822,7 @@ public class Projectile extends PositionedObject {
         ProjectileTemplate projectileTemplate = this.template;
         GameEngine gameEngine = GameEngine.getInstance();
         GraphicsEngine graphicsEngine = gameEngine.renderGraphicsEngine;
+        float rwxScreenRadius = 20.0f * this.renderScale * gameEngine.zoom;
         float f6 = this.posX - gameEngine.viewpointXSnapped;
         float f7 = this.posY - gameEngine.viewpointYSnapped;
         if (this.targetUnit != null) {
@@ -1684,7 +1858,7 @@ public class Projectile extends PositionedObject {
                 Paint paintF = f();
                 float f8 = 0.0f;
                 if (projectileTemplate.beamImageOffsetRate != 0.0f) {
-                    f8 = 0.0f + (projectileTemplate.beamImageOffsetRate * this.age);
+                    f8 = projectileTemplate.beamImageOffsetRate * this.age;
                 }
                 float f9 = this.posX - gameEngine.viewpointXSnapped;
                 float f10 = (this.posY - gameEngine.viewpointYSnapped) - this.posZ;
@@ -1762,10 +1936,14 @@ public class Projectile extends PositionedObject {
             float f22 = (f4 - f5) - gameEngine.viewpointYSnapped;
             float fDistanceInt = Utility.distanceInt(f19, f20, f21, f22);
             int length = this.jitterOffsets.length;
-            if (fDistanceInt < 200.0f) {
-                length = Utility.max(0, length - 5);
-            } else if (fDistanceInt < 100.0f) {
+            // RWX：原实现的 <100 分支永远进不去（先判了 <200），这里把短距离分支放前面。
+            if (fDistanceInt < 100.0f) {
                 length = Utility.max(0, length - 10);
+            } else if (fDistanceInt < 200.0f) {
+                length = Utility.max(0, length - 5);
+            }
+            if (RWX_PROJ_VISUAL_LOD && rwxScreenRadius < RWX_PROJ_JITTER_MIN) {
+                length = Math.max(2, (int) (length * rwxScreenRadius / RWX_PROJ_JITTER_MIN));
             }
             float f23 = fDistanceInt / (length - 1);
             float angleBetweenPoints2 = Utility.getAngleBetweenPoints(f19, f20, f21, f22);
@@ -1802,7 +1980,8 @@ public class Projectile extends PositionedObject {
             }
             if (projectileTemplate.C != null) {
                 GameViewUtils.a(projectileTemplate.C, f6, f7, 0.0f, this.renderAngle, this.renderScale, bc, projectileTemplate.C.p, projectileTemplate.C.q, 0);
-            } else if (this.frameIndex != -1 && this.renderShadow) {
+            } else if (this.frameIndex != -1 && this.renderShadow
+                    && (!RWX_PROJ_VISUAL_LOD || rwxScreenRadius >= RWX_PROJ_SHADOW_MIN)) {
                 GameViewUtils.a(texture, f6, f7, 0.0f, this.renderAngle, this.renderScale, bc, i3, i4, this.frameIndex);
             }
             if (projectileTemplate.B != null) {
@@ -1814,14 +1993,15 @@ public class Projectile extends PositionedObject {
             return true;
         }
         bb.b(this.color);
-        if (this.posZ > 0.0f && this.renderShadow) {
+        if (this.posZ > 0.0f && this.renderShadow
+                && (!RWX_PROJ_VISUAL_LOD || rwxScreenRadius >= RWX_PROJ_SHADOW_MIN)) {
             graphicsEngine.a(f6, f7, this.renderScale, bc);
         }
         graphicsEngine.a(f6, f7 - this.posZ, this.renderScale, bb);
-        if (this.glowScale > 0.0f) {
+        if (this.glowScale > 0.0f
+                && (!RWX_PROJ_VISUAL_LOD || rwxScreenRadius >= RWX_PROJ_GLOW_MIN)) {
             bb.c(bb.f() / 3);
             graphicsEngine.a(f6, f7 - this.posZ, this.glowScale, bb);
-            return true;
         }
         return true;
     }

@@ -31,6 +31,11 @@ class BenchRampMod : JvmMod() {
         // 以免影响既有的纯刷兵基线（那套数据是静止场景量的）。
         val benchMoveEvery = System.getProperty("bench.move", "0").toLong()
         val benchMoveSpeed = if (benchMoveEvery > 0) 3.0f else 0.05f
+        // bench.trig=N：给 fodder 挂上 N 组 autoTrigger:true + requireConditional 触发器（每组 2 条，另加 1 条封顶），
+        // 复刻模组里「APS 打空/补满/封顶」的稳态全 false 模式，用来压测同类单位触发器合并。
+        // 0 = 关闭（保持原有纯刷兵基线）。
+        val benchTrig = System.getProperty("bench.trig", "0").toInt()
+        val benchTrigCooldown = System.getProperty("bench.trigCooldown", "0.1s")
         api.units.unit(fodder) {
             core {
                 name = "bench_fodder"
@@ -40,11 +45,44 @@ class BenchRampMod : JvmMod() {
                 radius = 8
                 price = 1
                 buildSpeed = "1s"
+                if (benchTrig > 0) {
+                    defineUnitMemory = "float reload"
+                    autoTriggerCooldownTime = benchTrigCooldown
+                }
             }
             graphics { image = "ROOT:assets/units/missing_unit/missing.png" }
             movement {
                 movementType = MovementType.LAND
                 moveSpeed = benchMoveSpeed
+            }
+            if (benchTrig > 0) {
+                resource("APS") {
+                    displayName = "APS"
+                    displayNameShort = "APS"
+                    hidden = true
+                }
+                hiddenAction("APS_load") {
+                    autoTriggerOnEvent = "created"
+                    addResources = "APS=6"
+                }
+                hiddenAction("APS_cap") {
+                    autoTrigger = "true"
+                    requireConditional = "if self.resource.APS > 6"
+                    resourceAmount = "APS"
+                    resourceAmountSetValue = 6f
+                }
+                for (k in 0 until benchTrig) {
+                    hiddenAction("APS_empty$k") {
+                        autoTrigger = "true"
+                        requireConditional = "if self.resource.APS < 1 and memory.reload<=0"
+                        setUnitMemory = "reload=1"
+                    }
+                    hiddenAction("APS_full$k") {
+                        autoTrigger = "true"
+                        requireConditional = "if self.resource.APS >= 6 and memory.reload>0"
+                        setUnitMemory = "reload=0"
+                    }
+                }
             }
         }
         val target = System.getProperty("bench.target", "0").toLong()
@@ -138,7 +176,7 @@ class BenchRampMod : JvmMod() {
                 }
             })
         }
-        api.game.log(LogLevel.INFO, "BENCH ramp armed target=" + target + " batch=" + batch + " interval=" + interval + " spread=" + spread + " move=" + moveEvery)
+        api.game.log(LogLevel.INFO, "BENCH ramp armed target=" + target + " batch=" + batch + " interval=" + interval + " spread=" + spread + " move=" + moveEvery + " trig=" + benchTrig + " trigCooldown=" + benchTrigCooldown)
     }
 
     override fun dispose() {}

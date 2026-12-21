@@ -30,7 +30,6 @@ import com.corrodinggames.rts.gameFramework.network.GameOutputStream;
 import com.corrodinggames.rts.gameFramework.path.PathEngine;
 import com.corrodinggames.rts.gameFramework.pathfinding.Path;
 import com.corrodinggames.rts.gameFramework.pathfinding.PathPoint;
-import com.corrodinggames.rts.gameFramework.pathfinding.PathPositionProvider;
 import com.corrodinggames.rts.gameFramework.utility.*;
 import io.github.rwx.geometry.Point;
 import io.github.rwx.geometry.PointF;
@@ -86,6 +85,16 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: S */
     public float turretRotation;
+    /** RWX：自动索敌搜索周期乘数（默认 1 = 原版 20~29 帧；>1 拉长周期降低 uCollQ 搜索频率）。 */
+    private static final float RWX_ACQ_PERIOD = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_ACQ_PERIOD", "rwx.acqPeriod", 1, 1, 8);
+    /**
+     * RWX：完全无目标（attackTarget==null）单位的额外搜索周期乘数（在 RWX_ACQ_PERIOD 之上再乘）。
+     * 空闲单位每周期全量重扫是 uCollQ 里最空转的部分；追击中（有目标但超射程）不受影响。
+     * 默认 1 = 保持原版行为；-Drwx.acqIdlePeriod=N（1~8）。
+     */
+    private static final float RWX_ACQ_IDLE_PERIOD = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_ACQ_IDLE_PERIOD", "rwx.acqIdlePeriod", 1, 1, 8);
 
     /* JADX INFO: renamed from: T */
     public float targetTurretRotation;
@@ -189,8 +198,6 @@ public abstract class OrderableUnit extends UnitBase {
     public boolean isSecondaryRecharging;
     /* JADX INFO: renamed from: as */
     public boolean isTargetSearchPending;
-    /* JADX INFO: renamed from: au */
-    public PathPositionProvider pathPositionProvider;
 
     /* JADX INFO: renamed from: av */
     protected PositionData[] pathPositions;
@@ -258,6 +265,13 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: aL */
     public int nextCollisionQueryTick;
 
+    // RWX：碰撞查询批处理——工作线程把候选邻居拷到这里，主线程按原顺序 resolve。
+    public BaseUnit[] rwxCollisionCand;
+    public byte rwxCollisionCandSize;
+    public int rwxCollisionQueryTick = -1;
+    private static final ThreadLocal<UnitList> rwxCollisionList =
+            ThreadLocal.withInitial(() -> new UnitList(64));
+
     // ===== RWX 单位更新 LOD =====
     /**
      * 开关：-Drwx.unitLod=0（或 RWX_UNIT_LOD=0）关闭，回到「每个单位每帧都 update」。
@@ -269,6 +283,54 @@ public abstract class OrderableUnit extends UnitBase {
     /** 冷档最多隔几帧更新一次（1..8，单位 tick）。-Drwx.unitLodMax=4 */
     public static final int RWX_UNIT_LOD_MAX = io.github.rwx.probe.RwxFlags.getInt(
             "RWX_UNIT_LOD_MAX", "rwx.unitLodMax", 4, 1, 8);
+
+    /**
+     * 深度休眠档（待命哨兵）：连续空闲达到 {@link #RWX_UNIT_LOD_DEEP_IDLE} tick 后
+     * 从冷档（{@link #RWX_UNIT_LOD_MAX}）降到本档。1 = 关闭。
+     *
+     * <p>必须按 8 的倍数取整：模组自动触发 every4Frames / every8Frames 只在
+     * {@code (tick + objectId) % 4/8 == 0} 求值，stride 是 8 的倍数时
+     * {@code (tick+objectId) % stride == 0} 必然同时命中 4 与 8 桶（与冷档同一套相位）。
+     * 非 8 倍数（如 12）会漏桶，这里向上取整到 8 的倍数。
+     */
+    public static final int RWX_UNIT_LOD_DEEP_RAW = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_UNIT_LOD_DEEP", "rwx.unitLodDeep", 16, 1, 64);
+
+    /** 归一化后的深度休眠 stride（0 = 关闭）。 */
+    public static final int RWX_UNIT_LOD_DEEP = RWX_UNIT_LOD_DEEP_RAW <= 1
+            ? 0 : ((RWX_UNIT_LOD_DEEP_RAW + 7) / 8) * 8;
+
+    /** 连续空闲多少 tick 才进深度休眠（默认 300 tick ≈ 5 秒）。-Drwx.unitLodDeepIdle=300 */
+    public static final int RWX_UNIT_LOD_DEEP_IDLE = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_UNIT_LOD_DEEP_IDLE", "rwx.unitLodDeepIdle", 300, 1, 100000);
+
+    /** 连续处于冷档（静止/满血/无指令/无目标）的 tick 数，热/暖档清零。 */
+    public int rwxLodIdleTicks;
+
+    /**
+     * 事件唤醒：收到新命令（{@code onCurrentWaypointChanged}）、受到伤害/治疗（{@code BaseUnit.o}）时调用。
+     * 只清空闲计数；是否真正回到热档由 {@link #rwxLodStride()} 的状态条件当帧判定。
+     */
+    public void rwxLodWake() {
+        this.rwxLodIdleTicks = 0;
+    }
+
+    // ===== RWX 单位视觉 LOD =====
+    /**
+     * 视觉 LOD 开关：单位在屏幕上的投影半径（{@code radius * zoom}）小于阈值时，
+     * 跳过纯装饰性绘制（阴影、腿脚细节）。这是纯渲染侧裁剪，不影响模拟与锁步确定性。
+     * -Drwx.unitVisualLod=0 关闭。
+     */
+    public static final boolean RWX_UNIT_VISUAL_LOD = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_UNIT_VISUAL_LOD", "rwx.unitVisualLod", true);
+
+    /** 屏幕投影半径小于此值（像素）不画阴影。默认 5。 */
+    public static final int RWX_UNIT_VISUAL_SHADOW_MIN = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_UNIT_VISUAL_SHADOW_MIN", "rwx.unitVisualShadowMin", 5, 0, 200);
+
+    /** 屏幕投影半径小于此值（像素）不画腿脚细节。默认 7。 */
+    public static final int RWX_UNIT_VISUAL_LEG_MIN = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_UNIT_VISUAL_LEG_MIN", "rwx.unitVisualLegMin", 7, 0, 200);
 
     /** 跳过更新期间累积的 delta（单位：秒，与 update 的 deltaSpeed 同口径），下次真正 update 时一并补上，保证速度/计时在平均意义上不变。 */
     public float rwxLodAccumDelta;
@@ -306,19 +368,32 @@ public abstract class OrderableUnit extends UnitBase {
             return 1;
         }
         if (this.isDead || this.pendingPortalTransfer != null) {
+            this.rwxLodIdleTicks = 0;
             return 1;
         }
         if (this.movementActiveThisFrame || this.collisionActive
                 || this.worldX != 0.0f || this.worldY != 0.0f
                 || this.isPathingActive || this.attackTarget != null
                 || this.isActing || this.getCurrentWaypoint() != null) {
+            this.rwxLodIdleTicks = 0;
             return 1;
         }
         if (this.currentHealth <= 0.0f) {
+            this.rwxLodIdleTicks = 0;
             return 1;
         }
         if (this.currentHealth < this.maxHealth || this.buildProgress < 1.0f || this.unitArmor > 0.0f) {
+            this.rwxLodIdleTicks = 0;
             return RWX_UNIT_LOD_MAX >= 2 ? 2 : 1;
+        }
+        // RWX：深度休眠档。连续空闲（冷档条件持续满足）超过阈值后，把「满血静止、无指令、无目标」
+        // 的待命哨兵降到 1/RWX_UNIT_LOD_DEEP 频率。进入条件只看单位自身状态与 tick（不看镜头），
+        // 唤醒靠事件（新命令 / 受伤）或状态条件在下一帧自然回到热档，锁步确定性不变。
+        if (RWX_UNIT_LOD_DEEP > 0 && this.rwxLodIdleTicks < Integer.MAX_VALUE) {
+            this.rwxLodIdleTicks++;
+        }
+        if (RWX_UNIT_LOD_DEEP > RWX_UNIT_LOD_MAX && this.rwxLodIdleTicks >= RWX_UNIT_LOD_DEEP_IDLE) {
+            return RWX_UNIT_LOD_DEEP;
         }
         return RWX_UNIT_LOD_MAX;
     }
@@ -345,7 +420,6 @@ public abstract class OrderableUnit extends UnitBase {
     public boolean aO;
     static final UnitStateTracker aP;
     public static SingleTargetPassiveCallback aQ;
-    public static SingleTargetPassiveCallback aR;
     public static MultiTurretPassiveTargetCallback aS;
     public static MultiTurretPassiveTargetCallback aT;
     Path aU;
@@ -422,15 +496,6 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: bp */
     public FastArrayList activeStatusEffects;
     static FastArrayList bq;
-    /**
-     * RWX：全局「走流场」总开关，默认关闭。
-     *
-     * <p>原版这里是硬编码 false——因为流场挂在 {@code PathEngine.e} 单例上，
-     * 一开就是每单位一次全图 Dijkstra，2000 单位必然崩。
-     * 现在流场由 {@code RwxFlowFieldPool} 按目标簇共享，开关交给
-     * {@code -Drwx.flowField=1}；未开启时行为与改动前逐 tick 一致。
-     */
-    public static boolean L = io.github.rwx.pathing.RwxFlowFieldPool.ENABLED;
     public static final UnitCommand[] O = new UnitCommand[0];
     public static final PositionData[] at = new PositionData[0];
 
@@ -480,8 +545,7 @@ public abstract class OrderableUnit extends UnitBase {
         };
         aM = new UnitList(64);
         aP = new UnitStateTracker();
-        aQ = new SingleTargetPassiveCallback(true);
-        aR = new SingleTargetPassiveCallback(false);
+        aQ = new SingleTargetPassiveCallback();
         aS = new MultiTurretPassiveTargetCallback(true);
         aT = new MultiTurretPassiveTargetCallback(false);
         aV = new FastArrayList();
@@ -592,6 +656,41 @@ public abstract class OrderableUnit extends UnitBase {
         return v < 0 ? -v : v;
     }
 
+    /** RWX：碰撞查询批处理的工作线程入口——只查候选邻居并拷贝，不 resolve。 */
+    public void rwxPreQueryCollision(GameEngine gameEngine, float f, int nowMillis, boolean perfCollisions) {
+        if (!((this.movementActiveThisFrame || this.collisionActive) && this.I()
+                && this.nextCollisionQueryTick <= nowMillis)) {
+            return;
+        }
+        boolean hadMany = this.nearbyCollisionSize > 9;
+        this.collisionActive = false;
+        this.movementActiveThisFrame = true;
+        float queryRadius;
+        if (this.isMoving) {
+            queryRadius = this.radius + 7.0f;
+            this.nextCollisionQueryTick = nowMillis + (hadMany ? 200 : 50) + rwxCollisionPhase(this, 50);
+        } else {
+            queryRadius = this.radius + 5.0f;
+            this.nextCollisionQueryTick = nowMillis + 400 + rwxCollisionPhase(this, 50);
+        }
+        this.nearbyCollisionSize = (byte) 0;
+        UnitList list = rwxCollisionList.get();
+        list.clear();
+        if (perfCollisions) {
+            gameEngine.unitSpatialIndex.b(this.posX, this.posY, queryRadius, 16.0f, list);
+        } else {
+            gameEngine.unitSpatialIndex.b(this.posX, this.posY, queryRadius, list);
+        }
+        BaseUnit[] arr = list.a();
+        int n = list.b;
+        if (this.rwxCollisionCand == null || this.rwxCollisionCand.length < n) {
+            this.rwxCollisionCand = new BaseUnit[Math.max(8, n)];
+        }
+        System.arraycopy(arr, 0, this.rwxCollisionCand, 0, n);
+        this.rwxCollisionCandSize = (byte) Math.min(127, n);
+        this.rwxCollisionQueryTick = gameEngine.currentTick;
+    }
+
     /* JADX INFO: renamed from: g */
     public static void updateAllUnitCollisions(float f) {
         byte b;
@@ -606,10 +705,32 @@ public abstract class OrderableUnit extends UnitBase {
         for (int i2 = 0; i2 < size; i2++) {
             baseUnitArrA[i2].bR();
         }
+        if (RwxCollisionBatch.USE) {
+            RwxCollisionBatch.begin(f, i, perfCollisions);
+            for (int rwxI = 0; rwxI < size; rwxI++) {
+                if (baseUnitArrA[rwxI] instanceof OrderableUnit) {
+                    OrderableUnit rwxOu = (OrderableUnit) baseUnitArrA[rwxI];
+                    if ((rwxOu.movementActiveThisFrame || rwxOu.collisionActive) && rwxOu.I()
+                            && rwxOu.nextCollisionQueryTick <= i) {
+                        RwxCollisionBatch.submit(rwxOu);
+                    }
+                }
+            }
+            RwxCollisionBatch.runAndWait(gameEngine);
+        }
         for (int i3 = 0; i3 < size; i3++) {
             if (baseUnitArrA[i3] instanceof OrderableUnit) {
                 OrderableUnit orderableUnit = (OrderableUnit) baseUnitArrA[i3];
-                if ((orderableUnit.movementActiveThisFrame || orderableUnit.collisionActive) && orderableUnit.I() && orderableUnit.nextCollisionQueryTick <= i) {
+                if (RwxCollisionBatch.USE && orderableUnit.rwxCollisionQueryTick == gameEngine.currentTick) {
+                    int rwxN = orderableUnit.rwxCollisionCandSize;
+                    for (int rwxK = 0; rwxK < rwxN; rwxK++) {
+                        orderableUnit.resolveSoftCollisionWithUnit(orderableUnit.rwxCollisionCand[rwxK], f, true);
+                    }
+                    if (orderableUnit.nearbyCollisionSize > 9 && orderableUnit.timeAliveStamp > i - 400) {
+                        orderableUnit.nextCollisionQueryTick = gameEngine.gameTimeMillis + (perfCollisions ? 40 + rwxCollisionPhase(orderableUnit, 20) : 5 + rwxCollisionPhase(orderableUnit, 5));
+                        orderableUnit.collisionActive = true;
+                    }
+                } else if ((orderableUnit.movementActiveThisFrame || orderableUnit.collisionActive) && orderableUnit.I() && orderableUnit.nextCollisionQueryTick <= i) {
                     orderableUnit.collisionActive = false;
                     orderableUnit.movementActiveThisFrame = true;
                     if (orderableUnit.isMoving) {
@@ -2027,6 +2148,7 @@ public abstract class OrderableUnit extends UnitBase {
                             unitCommand.resetCommand();
                             unitCommand.commandType = UnitCommandType.repair;
                             unitCommand.targetUnit = baseUnit;
+                            rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
                             clearPathData();
                         }
                         this.lastAttackTick = -9999;
@@ -2512,6 +2634,7 @@ public abstract class OrderableUnit extends UnitBase {
                     }
                     a(baseUnit, f, defaultTurretIndex);
                     baseUnit.currentHealth += c(baseUnit) * f;
+                    baseUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_HP);
                     if (baseUnit.currentHealth > baseUnit.maxHealth) {
                         baseUnit.currentHealth = baseUnit.maxHealth;
                         advanceWaypoint();
@@ -2563,6 +2686,7 @@ public abstract class OrderableUnit extends UnitBase {
                         } else {
                             baseUnit.currentHealth -= f6;
                         }
+                        baseUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_HP);
                         baseUnit.damageEffectDurationTimer = 1000.0f;
                         if (zY) {
                             float f7 = f6 / baseUnit.maxHealth;
@@ -2955,9 +3079,6 @@ public abstract class OrderableUnit extends UnitBase {
             if (currentWaypoint2 == null) {
                 unitStateTracker.isReset = false;
             }
-            if (L) {
-                unitStateTracker.isReset = false;
-            }
             if (this.isTransportAttached && this.transportedUnitCount > 0 && aG()) {
                 this.lastTransportPathUpdateTick = gameEngine.gameTimeMillis;
             }
@@ -3006,7 +3127,7 @@ public abstract class OrderableUnit extends UnitBase {
                     this.repathCooldown = 500.0f;
                     requestPathToTarget(this.pathTargetX, this.pathTargetY, this.pathTargetRadius, this.isTransportAttached && this.formationSlotIndex > 1, this.isLowPriority);
                 }
-                if (currentPathPosition != null && this.pathPositionProvider == null && this.activePathCount >= 2 && getMoveSpeed() > 5.0f) {
+                if (currentPathPosition != null && this.activePathCount >= 2 && getMoveSpeed() > 5.0f) {
                     PositionData positionData = this.pathPositions[1];
                     float fDistanceSq = Utility.distanceSq(this.posX, this.posY, currentPathPosition.posX, currentPathPosition.posY);
                     float fDistanceSq2 = Utility.distanceSq(this.posX, this.posY, positionData.posX, positionData.posY);
@@ -3153,13 +3274,13 @@ public abstract class OrderableUnit extends UnitBase {
                     advancePathPosition();
                     this.pathRetryTimer = f5;
                 }
-                if (this.pathRetryTimer > 600.0f && this.activePathCount >= 2 && this.pathPositionProvider == null) {
+                if (this.pathRetryTimer > 600.0f && this.activePathCount >= 2) {
                     clearPathData();
                 }
                 if (this.pathRetryTimer > 80.0f && this.blockedRecoveryTime > 30.0f) {
                     clearPathData();
                 }
-                if (this.pathRetryTimer > 40.0f && this.activePathCount >= 2 && this.pathPositionProvider == null) {
+                if (this.pathRetryTimer > 40.0f && this.activePathCount >= 2) {
                     PositionData positionData = this.pathPositions[1];
                     if (Utility.distanceSq(this.posX, this.posY, positionData.posX, positionData.posY) < fDistanceSq) {
                         float f6 = this.pathRetryTimer;
@@ -3233,12 +3354,14 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: a */
     private void queryNearbyCollisionUnits(GameEngine gameEngine, float f, float f2) {
         long rwxT = io.github.rwx.probe.RwxPerf.profUnit() ? io.github.rwx.probe.RwxPerf.now() : 0L;
-        aQ.a(f2);
-        gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aQ);
-        if (aQ.callbackCount != 0) {
-            if (this.attackTarget == null || !isWithinEngagementRange(this.attackTarget)) {
-                aR.a(f2);
-                gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aR);
+        // RWX：holdFire/returnFire 或自身处于 transfer 不可用状态时，b() 对所有候选都返回 false，
+        // 整次空间索引扫描纯属空转，直接跳过（目标不变，与原逻辑等价）。
+        if (!this.isTransferUnavailable() && this.attackMode != AttackMode.holdFire && this.attackMode != AttackMode.returnFire) {
+            aQ.a(f2);
+            gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aQ);
+            BaseUnit picked = aQ.nearestThreat != null ? aQ.nearestThreat : aQ.nearestAny;
+            if (picked != null) {
+                this.attackTarget = picked;
             }
         }
         io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.U_COLLQ, rwxT);
@@ -3319,7 +3442,17 @@ public abstract class OrderableUnit extends UnitBase {
             this.turretRotation = Utility.moveTowardsZero(this.turretRotation, f);
             this.targetTurretRotation = Utility.moveTowardsZero(this.targetTurretRotation, f);
             if ((this.attackTarget == null || z3) && this.turretRotation == 0.0f && bf()) {
-                this.turretRotation = 20.0f + (this.posX % 5.0f) + (this.posY % 5.0f);
+                // RWX：自动索敌搜索周期。实测 4514 对象时 uCollQ（空间索引目标搜索）2.4ms/帧，
+                // 约 184 单位/帧在搜索、每次 13us（含逐候选 canAttackUnitType 的标签/逻辑求值）。
+                // 分工：有目标但超射程（追击中）用 RWX_ACQ_PERIOD 倍周期；
+                // 完全无目标（attackTarget==null）用更长的 RWX_ACQ_IDLE_PERIOD 倍周期——
+                // 空闲单位每周期全量重扫是最空转的开销。两者默认 1 = 保持原版 20~29 帧行为。
+                // 相位仍由 posX/posY 决定（锁步确定性不变）。
+                float rwxAcqMul = RWX_ACQ_PERIOD;
+                if (this.attackTarget == null) {
+                    rwxAcqMul *= RWX_ACQ_IDLE_PERIOD;
+                }
+                this.turretRotation = (20.0f + (this.posX % 5.0f) + (this.posY % 5.0f)) * rwxAcqMul;
                 queryNearbyCollisionUnits(gameEngine, f, getTargetSearchRange(false));
                 if (this.attackTarget != null) {
                     this.targetTurretRotation = 0.0f;
@@ -3626,7 +3759,7 @@ public abstract class OrderableUnit extends UnitBase {
 
     public final boolean a(BaseUnit baseUnit, boolean z) {
         if (isTransferUnavailable() || baseUnit.isTransferUnavailable()) return false;
-        if (this.team == baseUnit.team || baseUnit.isDead || !this.team.c(baseUnit.team) || this.attackMode == AttackMode.holdFire || this.attackMode == AttackMode.returnFire || baseUnit.transportContainer != null || !canAttackUnitType(baseUnit) || !baseUnit.d((BaseUnit) this)) {
+        if (this.team == baseUnit.team || baseUnit.isDead || !this.team.c(baseUnit.team) || this.attackMode == AttackMode.holdFire || this.attackMode == AttackMode.returnFire || baseUnit.transportContainer != null || !baseUnit.d((BaseUnit) this) || !canAttackUnitType(baseUnit)) {
             return false;
         }
         if (!z) {
@@ -3645,6 +3778,29 @@ public abstract class OrderableUnit extends UnitBase {
             return false;
         }
         return a(baseUnit, z);
+    }
+
+    /**
+     * RWX：被动索敌快速判定，语义等价于 {@code b(baseUnit, true)}。
+     *
+     * <p>调用方（SingleTargetPassiveCallback）已保证本单位不处于 transfer 不可用状态、
+     * 攻击模式不是 holdFire/returnFire；这里省掉每个候选都重复做的本单位侧检查，
+     * 并把便宜的 isDead/transfer/transport 判定放在标签与逻辑求值之前。
+     */
+    public final boolean rwxCanBePassivelyTargeted(BaseUnit baseUnit) {
+        if (baseUnit.isDead || baseUnit.isTransferUnavailable() || baseUnit.transportContainer != null) {
+            return false;
+        }
+        if (baseUnit.isNotPassivelyTargetedByOtherUnits()) {
+            return false;
+        }
+        if (this.team == baseUnit.team || !this.team.c(baseUnit.team)) {
+            return false;
+        }
+        if (!baseUnit.d((BaseUnit) this)) {
+            return false;
+        }
+        return canAttackUnitType(baseUnit);
     }
 
     /* JADX INFO: renamed from: am */
@@ -3708,6 +3864,7 @@ public abstract class OrderableUnit extends UnitBase {
         }
         UnitCommand unitCommand2 = this.waypoints[0];
         unitCommand2.resetCommand();
+        this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
         this.wayPointTimer = 0.0f;
         this.waypointDwellTimer = 0.0f;
         this.pathRetryTimer = 0.0f;
@@ -3726,6 +3883,9 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: c */
     public void onCurrentWaypointChanged(UnitCommand unitCommand) {
+        // RWX：新命令事件唤醒——深度休眠单位收到命令立刻回到热档，不等 stride 周期。
+        this.rwxLodWake();
+        this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
         updateUnitMovement();
         this.lastReclaimSearchTick = -9999;
         if (this.attackTarget != null && this.attackTarget.isNotPassivelyTargetedByOtherUnits()) {
@@ -3741,6 +3901,7 @@ public abstract class OrderableUnit extends UnitBase {
         }
         UnitCommand unitCommand = this.waypoints[this.waypointCount];
         unitCommand.resetCommand();
+        this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
         if (this.waypointCount < 29) {
             this.waypointCount++;
         }
@@ -3859,6 +4020,7 @@ public abstract class OrderableUnit extends UnitBase {
         if (this.waypointCount == 0) {
             return;
         }
+        this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
         if (this.waypointCount == 1) {
             advanceWaypoint();
         } else {
@@ -3943,6 +4105,7 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: ay */
     public void advanceWaypoint() {
+        this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_CMD);
         this.wayPointTimer = 0.0f;
         this.waypointDwellTimer = 0.0f;
         this.pathRetryTimer = 0.0f;
@@ -4124,9 +4287,6 @@ public abstract class OrderableUnit extends UnitBase {
         if (this.activePathCount == 0) {
             return null;
         }
-        if (this.pathPositionProvider != null) {
-            return this.pathPositionProvider.a(this);
-        }
         return this.pathPositions[0];
     }
 
@@ -4134,9 +4294,6 @@ public abstract class OrderableUnit extends UnitBase {
     public PositionData getNextPathPosition() {
         if (this.activePathCount < 2) {
             return null;
-        }
-        if (this.pathPositionProvider != null) {
-            return this.pathPositionProvider.b(this);
         }
         return this.pathPositions[1];
     }
@@ -4152,7 +4309,7 @@ public abstract class OrderableUnit extends UnitBase {
     }
 
     public boolean aG() {
-        if (this.pathPositionProvider != null || this.activePathCount < 2) {
+        if (this.activePathCount < 2) {
             return false;
         }
         if (getMoveSpeed() > 0.5d) {
@@ -4190,7 +4347,6 @@ public abstract class OrderableUnit extends UnitBase {
         this.lastPathTargetX += dx;
         this.lastPathTargetY += dy;
         clearPathingState();
-        this.pathPositionProvider = null;
         this.lastDamagedBy = null;
         this.nextCollisionQueryTick = 0;
     }
@@ -4219,10 +4375,6 @@ public abstract class OrderableUnit extends UnitBase {
     public void advancePathPosition() {
         this.previousPathRetryTimer = this.pathRetryTimer;
         this.pathRetryTimer = 0.0f;
-        if (this.pathPositionProvider != null) {
-            this.pathPositionProvider.c(this);
-            return;
-        }
         if (this.activePathCount == 0) {
             return;
         }
@@ -4280,7 +4432,6 @@ public abstract class OrderableUnit extends UnitBase {
         if (z3) {
             this.isPathIncomplete = false;
             this.activePathCount = 0;
-            this.pathPositionProvider = null;
             float fClampWorldX = tileMap.clampWorldX(f);
             float fOpenOriginalMapStream = tileMap.clampWorldY(f2);
             if (z4) {
@@ -4308,7 +4459,6 @@ public abstract class OrderableUnit extends UnitBase {
         if (PathfindingUtils.a(getMovementType(), this.posX, this.posY, f, f2, 80, i4, 1)) {
             this.isPathIncomplete = false;
             this.activePathCount = 0;
-            this.pathPositionProvider = null;
             float fClampWorldX2 = tileMap.clampWorldX(f);
             float fOpenOriginalMapStream2 = tileMap.clampWorldY(f2);
             float f3 = this.posX;
@@ -4372,9 +4522,6 @@ public abstract class OrderableUnit extends UnitBase {
                 return;
             }
         }
-        if (L && i > 2) {
-            i = 2;
-        }
         this.aU = createPathToTarget(f, f2, i, z, true, z2);
         this.rwxPathRequestOrder = getCurrentWaypoint();
     }
@@ -4384,20 +4531,7 @@ public abstract class OrderableUnit extends UnitBase {
         GameEngine gameEngine = GameEngine.getInstance();
         PathEngine pathEngine = gameEngine.pathfindingEngine;
         TileMap tileMap = gameEngine.tileMap;
-        // RWX：流场是 O(地图格数) 的固定成本（12 万格量级），两格距离也建一张全图 Dijkstra 是纯亏。
-        // 只有超过 MIN_DIST_TILES 的长途才走流场，短途继续用 A*（几百个节点就够）。
-        boolean rwxFlow = false;
-        if (L) {
-            float rwxTileSize = tileMap.tileWorldSizeX;
-            if (rwxTileSize <= 0.0f) {
-                rwxTileSize = 1.0f;
-            }
-            float rwxDx = f - this.posX;
-            float rwxDy = f2 - this.posY;
-            float rwxTiles = (float) Math.sqrt((rwxDx * rwxDx) + (rwxDy * rwxDy)) / rwxTileSize;
-            rwxFlow = rwxTiles >= io.github.rwx.pathing.RwxFlowFieldPool.MIN_DIST_TILES;
-        }
-        Path pathA = pathEngine.a(z2, rwxFlow);
+        Path pathA = pathEngine.a(z2);
         tileMap.setCursorTileIndexFromWorldPoint(this.posX, this.posY);
         boolean z4 = false;
         if (bb() || this.isRotating) {
@@ -4447,7 +4581,6 @@ public abstract class OrderableUnit extends UnitBase {
                 if (rwxUnreachableForCurrentOrder) {
                     rwxFlagUnreachableOrder(gameEngine);
                 }
-                this.pathPositionProvider = this.aU.a(this);
                 Path path = this.aU;
                 this.activePathCount = 0;
                 this.isPathIncomplete = false;
@@ -4713,7 +4846,7 @@ public abstract class OrderableUnit extends UnitBase {
 
         // 1) 前方航点被堵：只查接下来几个点，代价可控
         int blockedAt = 0;
-        if (this.pathPositionProvider == null && RwxRouteTuning.PROBE_WAYPOINTS > 0) {
+        if (RwxRouteTuning.PROBE_WAYPOINTS > 0) {
             int probeLimit = Math.min(RwxRouteTuning.PROBE_WAYPOINTS, this.activePathCount - 1);
             for (int i = 1; i <= probeLimit; i++) {
                 PositionData point = this.pathPositions[i];
@@ -4825,12 +4958,6 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: o */
     PositionData getPathPositionAt(int i) {
-        if (this.pathPositionProvider != null) {
-            if (i == 0) {
-                return getCurrentPathPosition();
-            }
-            return getNextPathPosition();
-        }
         if (i >= this.activePathCount) {
             return null;
         }
@@ -4985,6 +5112,10 @@ public abstract class OrderableUnit extends UnitBase {
     public boolean drawShadow() {
         if (this.shadowTexture != null && canDrawShadow()) {
             GameEngine gameEngine = GameEngine.getInstance();
+            // RWX 视觉 LOD：屏幕投影太小的单位阴影不可见，直接跳过。
+            if (RWX_UNIT_VISUAL_LOD && this.radius * gameEngine.zoom < RWX_UNIT_VISUAL_SHADOW_MIN) {
+                return true;
+            }
             if (!gameEngine.shouldDrawSmallUnitShadows && this.radius < 18.0f && this.posZ < 0.5d) {
                 return true;
             }
@@ -5627,6 +5758,20 @@ public abstract class OrderableUnit extends UnitBase {
         float f3 = this.posX + f;
         float f4 = this.posY - f;
         float f5 = this.posY + f;
+        // RWX：旧实现每次都扫全局单位表（2300+ 单位 × 64 个兜底候选点，每帧上千次全表扫）。
+        // 空间索引查询是同一判据的超集（索引查询自带 radius 余量），循环内仍保留原谓词，
+        // 结果与全表扫逐条等价；索引未就绪时回退全表。
+        GameEngine rwxGe = GameEngine.getInstance();
+        if (rwxGe != null && rwxGe.unitSpatialIndex != null && rwxGe.unitSpatialIndex.e != null) {
+            for (BaseUnit baseUnit2 : rwxGe.unitSpatialIndex.b(this.posX, this.posY, f)) {
+                float f6 = baseUnit2.posX;
+                float f7 = baseUnit2.posY;
+                if (f2 <= f6 && f6 <= f3 && f4 <= f7 && f7 <= f5 && baseUnit2 != this && ((z || baseUnit2.bI()) && !baseUnit2.isDead && isUnitOverlappingRadius(baseUnit2) && baseUnit2 != baseUnit && (playerTeam == null || baseUnit2.d(playerTeam)))) {
+                    return true;
+                }
+            }
+            return false;
+        }
         BaseUnit[] baseUnitArrA = BaseUnit.bE.a();
         int size = BaseUnit.bE.size();
         for (int i = 0; i < size; i++) {

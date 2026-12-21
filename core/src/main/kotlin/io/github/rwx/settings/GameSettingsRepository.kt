@@ -66,6 +66,8 @@ class GameSettingsRepository(
         model.saveMultiplayerReplays.value = live.saveMultiplayerReplays
         model.replaysShowRecordedChat.value = live.replaysShowRecordedChat
         model.sendReports.value = live.sendReports
+        model.teamUnitCapSinglePlayer.value = live.teamUnitCapSinglePlayer
+        model.teamUnitCapHostedGame.value = live.teamUnitCapHostedGame
 
         model.enableSounds.value = live.enableSounds
         model.masterVolume.value = live.masterVolume.coerceIn(0f, 1f)
@@ -137,6 +139,8 @@ class GameSettingsRepository(
         model.saveMultiplayerReplays.value = prefs.getBoolean(KEY_SAVE_MULTIPLAYER_REPLAYS, GameEngine.isPC())
         model.replaysShowRecordedChat.value = prefs.getBoolean(KEY_REPLAYS_SHOW_RECORDED_CHAT, true)
         model.sendReports.value = prefs.getBoolean(KEY_SEND_REPORTS, true)
+        model.teamUnitCapSinglePlayer.value = prefs.getInt(KEY_TEAM_UNIT_CAP_SINGLE_PLAYER, 1000)
+        model.teamUnitCapHostedGame.value = prefs.getInt(KEY_TEAM_UNIT_CAP_HOSTED_GAME, 250)
 
         model.enableSounds.value = prefs.getBoolean(KEY_ENABLE_SOUNDS, true)
         model.masterVolume.value = prefs.getFloat(KEY_MASTER_VOLUME, 0.5f).coerceIn(0f, 1f)
@@ -244,6 +248,8 @@ class GameSettingsRepository(
         settings.saveMultiplayerReplays = model.saveMultiplayerReplays.value
         settings.replaysShowRecordedChat = model.replaysShowRecordedChat.value
         settings.sendReports = model.sendReports.value
+        settings.teamUnitCapSinglePlayer = model.teamUnitCapSinglePlayer.value
+        settings.teamUnitCapHostedGame = model.teamUnitCapHostedGame.value
         settings.enableSounds = model.enableSounds.value
         settings.masterVolume = model.masterVolume.value
         settings.gameVolume = model.gameVolume.value
@@ -325,6 +331,8 @@ class GameSettingsRepository(
             .putBoolean(KEY_SAVE_MULTIPLAYER_REPLAYS, model.saveMultiplayerReplays.value)
             .putBoolean(KEY_REPLAYS_SHOW_RECORDED_CHAT, model.replaysShowRecordedChat.value)
             .putBoolean(KEY_SEND_REPORTS, model.sendReports.value)
+            .putInt(KEY_TEAM_UNIT_CAP_SINGLE_PLAYER, model.teamUnitCapSinglePlayer.value)
+            .putInt(KEY_TEAM_UNIT_CAP_HOSTED_GAME, model.teamUnitCapHostedGame.value)
             .putBoolean(KEY_ENABLE_SOUNDS, model.enableSounds.value)
             .putFloat(KEY_MASTER_VOLUME, model.masterVolume.value)
             .putFloat(KEY_GAME_VOLUME, model.gameVolume.value)
@@ -392,5 +400,7 @@ class GameSettingsRepository(
         private const val KEY_STORAGE_TYPE = "storageType"
         private const val KEY_EXTERNAL_SAF_LINK = "externalSAFLink"
         private const val KEY_DESKTOP_RENDER_BACKEND = "desktopRenderBackend"
+        private const val KEY_TEAM_UNIT_CAP_SINGLE_PLAYER = "teamUnitCapSinglePlayer"
+        private const val KEY_TEAM_UNIT_CAP_HOSTED_GAME = "teamUnitCapHostedGame"
     }
 }

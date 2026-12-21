@@ -680,15 +680,19 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
          * （原逻辑跳过 {@code orderableUnit == baseUnit}）。
          */
         private static final int RWX_CACHE_MAX = 32;
-        private static long rwxCacheTick = Long.MIN_VALUE;
-        private static int rwxCacheMod = -1;
-        private static int rwxCacheCount = 0;
-        private static final AnimationTag[] rwxCacheTag = new AnimationTag[RWX_CACHE_MAX];
-        private static final TeamRelation[] rwxCacheRelation = new TeamRelation[RWX_CACHE_MAX];
-        private static final PlayerTeam[] rwxCacheTeam = new PlayerTeam[RWX_CACHE_MAX];
-        private static final boolean[] rwxCacheIncomplete = new boolean[RWX_CACHE_MAX];
-        private static final BaseUnit[] rwxCacheFirst = new BaseUnit[RWX_CACHE_MAX];
-        private static final BaseUnit[] rwxCacheSecond = new BaseUnit[RWX_CACHE_MAX];
+        private static final class RwxCache {
+            long tick = Long.MIN_VALUE;
+            int mod = -1;
+            int count = 0;
+            final AnimationTag[] tag = new AnimationTag[RWX_CACHE_MAX];
+            final TeamRelation[] relation = new TeamRelation[RWX_CACHE_MAX];
+            final PlayerTeam[] team = new PlayerTeam[RWX_CACHE_MAX];
+            final boolean[] incomplete = new boolean[RWX_CACHE_MAX];
+            final BaseUnit[] first = new BaseUnit[RWX_CACHE_MAX];
+            final BaseUnit[] second = new BaseUnit[RWX_CACHE_MAX];
+        }
+        // RWX：AI 并行后每个工作线程需要独立缓存，避免共享数组互相覆盖。
+        private static final ThreadLocal<RwxCache> RWX_CACHE = ThreadLocal.withInitial(RwxCache::new);
 
         public AnimationTag _withTag;
         public TeamRelation relation = TeamRelation.any;
@@ -732,19 +736,20 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
             GameEngine ge = GameEngine.getInstance();
             long tick = ge == null ? -1L : ge.currentTick;
             int mod = BaseUnit.bE.rwxModCount();
-            if (tick != rwxCacheTick || mod != rwxCacheMod) {
-                rwxCacheTick = tick;
-                rwxCacheMod = mod;
-                rwxCacheCount = 0;
+            RwxCache c = RWX_CACHE.get();
+            if (tick != c.tick || mod != c.mod) {
+                c.tick = tick;
+                c.mod = mod;
+                c.count = 0;
             }
             PlayerTeam team = this.relation == TeamRelation.any ? null : orderableUnit.team;
-            for (int i = 0; i < rwxCacheCount; i++) {
-                if (rwxCacheTag[i] == this._withTag
-                        && rwxCacheRelation[i] == this.relation
-                        && rwxCacheTeam[i] == team
-                        && rwxCacheIncomplete[i] == this.incompleteBuildings) {
-                    BaseUnit first = rwxCacheFirst[i];
-                    return first != orderableUnit ? first : rwxCacheSecond[i];
+            for (int i = 0; i < c.count; i++) {
+                if (c.tag[i] == this._withTag
+                        && c.relation[i] == this.relation
+                        && c.team[i] == team
+                        && c.incomplete[i] == this.incompleteBuildings) {
+                    BaseUnit first = c.first[i];
+                    return first != orderableUnit ? first : c.second[i];
                 }
             }
             BaseUnit first = null;
@@ -767,14 +772,14 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
                     }
                 }
             }
-            if (rwxCacheCount < RWX_CACHE_MAX) {
-                int slot = rwxCacheCount++;
-                rwxCacheTag[slot] = this._withTag;
-                rwxCacheRelation[slot] = this.relation;
-                rwxCacheTeam[slot] = team;
-                rwxCacheIncomplete[slot] = this.incompleteBuildings;
-                rwxCacheFirst[slot] = first;
-                rwxCacheSecond[slot] = second;
+            if (c.count < RWX_CACHE_MAX) {
+                int slot = c.count++;
+                c.tag[slot] = this._withTag;
+                c.relation[slot] = this.relation;
+                c.team[slot] = team;
+                c.incomplete[slot] = this.incompleteBuildings;
+                c.first[slot] = first;
+                c.second[slot] = second;
             }
             return first != orderableUnit ? first : second;
         }

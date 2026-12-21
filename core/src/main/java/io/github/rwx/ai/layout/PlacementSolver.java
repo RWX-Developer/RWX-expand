@@ -71,6 +71,34 @@ public final class PlacementSolver {
     }
 
     /**
+     * RWX：审计用的复用缓冲。旧实现每次 audit 都 new boolean[4096]×2，
+     * 每次 flood 再 new boolean[4096]+int[4096]（一次审计 4 次分配、约 24 KB），
+     * 兜底建造一次要审几十个候选点，GC 抖动明显。按线程复用，逻辑与逐次新建完全等价。
+     */
+    private static final class Scratch {
+        boolean[] baseBlocked = new boolean[0];
+        boolean[] withBuilding = new boolean[0];
+        boolean[] seen = new boolean[0];
+        int[] queue = new int[0];
+
+        void ensure(int n) {
+            if (baseBlocked.length < n) {
+                baseBlocked = new boolean[n];
+                withBuilding = new boolean[n];
+                seen = new boolean[n];
+                queue = new int[n];
+            }
+        }
+    }
+
+    private static final ThreadLocal<Scratch> SCRATCH = new ThreadLocal<Scratch>() {
+        @Override
+        protected Scratch initialValue() {
+            return new Scratch();
+        }
+    };
+
+    /**
      * 审计一个候选落点。
      *
      * @param grid      引擎通行图（已包含现有建筑）
@@ -80,6 +108,17 @@ public final class PlacementSolver {
      * @param minGap    出口至少留几格连续空地，建议 2
      */
     public static Result audit(TileGrid grid, int areaX0, int areaY0, int areaW, int areaH,
+                               int fx, int fy, int fw, int fh,
+                               int centerX, int centerY, int minGap) {
+        return audit(grid, null, areaX0, areaY0, areaW, areaH, fx, fy, fw, fh, centerX, centerY, minGap);
+    }
+
+    /**
+     * 带「硬地形」图的审计：硬地形（海岸/山崖）旁形成的 1 格死角不算本次建造堵出来的路，
+     * 不计入 dead-end 拒绝。{@code hardTerrain} 为 null 时等价于旧行为。
+     */
+    public static Result audit(TileGrid grid, TileGrid hardTerrain,
+                               int areaX0, int areaY0, int areaW, int areaH,
                                int fx, int fy, int fw, int fh,
                                int centerX, int centerY, int minGap) {
         if (fw <= 0 || fh <= 0 || areaW <= 0 || areaH <= 0 || minGap < 1) {
@@ -106,8 +145,10 @@ public final class PlacementSolver {
         areaW = x1 - x0;
         areaH = y1 - y0;
         int n = areaW * areaH;
-        boolean[] baseBlocked = new boolean[n];
-        boolean[] withBuilding = new boolean[n];
+        Scratch sc = SCRATCH.get();
+        sc.ensure(n);
+        boolean[] baseBlocked = sc.baseBlocked;
+        boolean[] withBuilding = sc.withBuilding;
         for (int y = 0; y < areaH; y++) {
             for (int x = 0; x < areaW; x++) {
                 baseBlocked[(y * areaW) + x] = grid.isBlocked(areaX0 + x, areaY0 + y);
@@ -126,8 +167,17 @@ public final class PlacementSolver {
         }
         int sx = clampIndex(centerX, areaX0, areaW);
         int sy = clampIndex(centerY, areaY0, areaH);
-        int before = flood(baseBlocked, areaW, areaH, sx, sy);
-        int after = flood(withBuilding, areaW, areaH, sx, sy);
+        // RWX 2026-12-20：基地中心格常被总部/建筑占住，原来直接拿它当 BFS 起点 →
+        // flood 直接返回 0（日志里全是 reach=0->0），连通性审计形同虚设。这里从中心向外
+        // 找最近的可通行格作为起点（不能落在本次 footprint 里，否则放完后起点本身变成墙）。
+        int[] rwxStart = nearestFree(baseBlocked, areaW, areaH, sx, sy,
+                fx - areaX0, fy - areaY0, fw, fh);
+        sx = rwxStart[0];
+        sy = rwxStart[1];
+        int before = flood(baseBlocked, areaW, areaH, sx, sy, sc);
+        int after = flood(withBuilding, areaW, areaH, sx, sy, sc);
+        // flood(withBuilding) 之后 sc.seen 就是「放完后从基地中心可达」的格子集合。
+        boolean[] rwxReachableAfter = sc.seen;
         // footprint 本身从"可达"变成了"墙"，这部分不能算作被封死的路
         if (after < before - footprintFree) {
             return Result.fail("seals-corridor", before, after, 0);
@@ -160,6 +210,21 @@ public final class PlacementSolver {
                 }
                 int i = ((y - areaY0) * areaW) + (x - areaX0);
                 if (withBuilding[i]) {
+                    continue;
+                }
+                // RWX 2026-12-20：放完后从基地中心不可达的孤立死角（贴着海岸/地形/围墙的 1 格缝）
+                // 不算「这栋楼把路堵了」——它本来就不是路。旧实现不判可达性，9×13 的 MC 船厂
+                // 靠外缘摆放时必然贴着岸线留下这种缝，于是所有候选都被 dead-end 拒光，MC 永远
+                // 造不出船厂（日志：MC海军工厂3 全部 no-location-audit-rejected）。
+                if (!rwxReachableAfter[i]) {
+                    continue;
+                }
+                // RWX 2026-12-20：贴着海岸/山崖（硬地形）形成的 1 格死角是自然地形，不是这栋楼
+                // 堵出来的路。9×13 的 MC 船厂 / 11×9 的安东星海军工厂靠水摆放时四角必然出现
+                // 这种死角，旧实现把它们全判 dead-end → 海军工厂永远放不下。
+                if (hardTerrain != null
+                        && (hardTerrain.isBlocked(x - 1, y) || hardTerrain.isBlocked(x + 1, y)
+                        || hardTerrain.isBlocked(x, y - 1) || hardTerrain.isBlocked(x, y + 1))) {
                     continue;
                 }
                 int exitsBefore = 0;
@@ -275,13 +340,17 @@ public final class PlacementSolver {
     }
 
     /** 4 邻域洪水填充，返回从起点能到达的空格数。 */
-    private static int flood(boolean[] blocked, int w, int h, int sx, int sy) {
+    private static int flood(boolean[] blocked, int w, int h, int sx, int sy, Scratch sc) {
         int start = (sy * w) + sx;
+        boolean[] seen = sc.seen;
+        int len = blocked.length;
+        for (int i = 0; i < len; i++) {
+            seen[i] = false;
+        }
         if (blocked[start]) {
             return 0;
         }
-        boolean[] seen = new boolean[blocked.length];
-        int[] queue = new int[blocked.length];
+        int[] queue = sc.queue;
         int head = 0;
         int tail = 0;
         queue[tail++] = start;
@@ -317,6 +386,38 @@ public final class PlacementSolver {
         if (i < 0) return 0;
         if (i >= size) return size - 1;
         return i;
+    }
+
+    /** 从 (sx,sy) 起一圈圈向外找最近的可通行格（跳过本次 footprint 区域）；整块区域都不通时原样返回。 */
+    private static int[] nearestFree(boolean[] blocked, int w, int h, int sx, int sy,
+                                     int fx, int fy, int fw, int fh) {
+        if (!blocked[(sy * w) + sx] && !inside(sx, sy, fx, fy, fw, fh)) {
+            return new int[]{sx, sy};
+        }
+        int maxR = Math.max(w, h);
+        for (int r = 1; r <= maxR; r++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.abs(dx) != r && Math.abs(dy) != r) {
+                        continue; // 只看这一圈
+                    }
+                    int x = sx + dx;
+                    int y = sy + dy;
+                    if (x < 0 || y < 0 || x >= w || y >= h) {
+                        continue;
+                    }
+                    if (blocked[(y * w) + x] || inside(x, y, fx, fy, fw, fh)) {
+                        continue;
+                    }
+                    return new int[]{x, y};
+                }
+            }
+        }
+        return new int[]{sx, sy};
+    }
+
+    private static boolean inside(int x, int y, int fx, int fy, int fw, int fh) {
+        return x >= fx && x < fx + fw && y >= fy && y < fy + fh;
     }
 
     // ------------------------------------------------------------------

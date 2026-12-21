@@ -27,7 +27,6 @@ public final class PathSolver implements Runnable {
     int[][] l;
     byte[][] m;
     PathCostMap n;
-    static LinkedList t = new LinkedList();
     static int u;
     int v;
     Thread w;
@@ -73,12 +72,17 @@ public final class PathSolver implements Runnable {
     public void run() {
         GameEngine.setupUncaughtExceptionHandler();
         while (this.a) {
-            synchronized (this.x) {
-                if (this.D == null) {
-                    try {
-                        this.x.wait();
-                    } catch (InterruptedException e) {
-                        e.printStackTrace();
+            if (this.D == null) {
+                // RWX：空闲时先尝试从引擎队列自取下一个路径（保持求解线程满载，避免大场面寻路排队饿死）。
+                if (!this.C.rwxAssignNextTo(this)) {
+                    synchronized (this.x) {
+                        if (this.D == null) {
+                            try {
+                                this.x.wait();
+                            } catch (InterruptedException e) {
+                                e.printStackTrace();
+                            }
+                        }
                     }
                 }
             }
@@ -89,70 +93,16 @@ public final class PathSolver implements Runnable {
     }
 
     static {
-        t.add(new PathPoint((short) -9, (short) -9));
-        t.add(new PathPoint((short) -9, (short) -9));
-        t.add(new PathPoint((short) -9, (short) -9));
         u = 0;
     }
 
-    // RWX：默认走新求解器；-Drwx.pathing=1 回退旧实现。首次调用打一行标记，方便日志归因。
-    private static final java.util.concurrent.atomic.AtomicBoolean RWX_MODE_LOGGED = new java.util.concurrent.atomic.AtomicBoolean(false);
-    private static boolean rwxUseSolver2() {
-        // RWX：默认回到旧求解器。新求解器会绕开 Command 里的走廊预规划（rwxPlanCorridor），
-        // 且在大图上单条路径平均扩展 2200 节点，实测把帧拖垮；要实验时显式 -Drwx.pathing=2。
-        String rwxMode = io.github.rwx.probe.RwxFlags.getString("RWX_PATHING", "rwx.pathing", "1");
-        boolean rwxUse2 = !"1".equals(rwxMode == null ? "" : rwxMode.trim());
-        if (RWX_MODE_LOGGED.compareAndSet(false, true)) {
-            io.github.rwx.probe.RwxPerf.out("RWX_PATH_MODE solver=" + (rwxUse2 ? "2" : "1") + " prop=" + rwxMode);
-        }
-        return rwxUse2;
-    }
-
-    /**
-     * RWX：流场请求的三路分发。
-     *
-     * <p>1) 池命中 → 直接用共享场，零计算；
-     * <p>2) 池未命中但本 tick 还有建场额度 → 自己跑一次全图 Dijkstra，结果进池；
-     * <p>3) 额度耗尽 → 回退 A*（{@link #e()}），并把 {@code rwxUseFlow} 置 false，
-     * 这样 {@code DynamicUnitPath.a(BaseUnit)} 不会返回流场位置提供者，
-     * 单位会照旧按 A* 给出的航点走。
-     *
-     * <p>为什么第 3 路必须存在：建场是 O(地图格数) 的固定成本（12 万格量级），
-     * 一次移动命令会瞬间涌入上千个请求。如果全部同步建场，那一帧必然爆掉。
-     * 让超预算的请求走 A*（短路径只有几百个节点）反而是最便宜的调度。
-     */
-    private LinkedList rwxResolveFlowField(DynamicUnitPath dup) {
-        if (!io.github.rwx.pathing.RwxFlowFieldPool.ENABLED) {
-            dup.rwxUseFlow = true;
-            f();
-            return t;
-        }
-        int tick = GameEngine.getInstance().currentTick;
-        FlowField cached = io.github.rwx.pathing.RwxFlowFieldPool.acquire(dup.movementType, dup.endTileX, dup.endTileY, tick);
-        if (cached != null) {
-            dup.flowField = cached;
-            dup.rwxUseFlow = true;
-            return t;
-        }
-        if (io.github.rwx.pathing.RwxFlowFieldPool.tryReserveBuild(tick)) {
-            dup.rwxUseFlow = true;
-            f();
-            return t;
-        }
-        dup.rwxUseFlow = false;
-        return e();
-    }
-
+    // RWX：简化寻路栈——已删除实验性的 RwxPathSolver2（-Drwx.pathing=2）与流场分支
+    // （RwxFlowFieldPool / DynamicUnitPath / FlowField），只保留唯一的 A*（RwxAStar）
+    // 与 -Drwx.astar=0 / 展开超限时的原版旧求解器；两者共用 RwxPathRules 的判定规则。
     public void b() {
-        LinkedList linkedListE;
-        if (this.D instanceof DynamicUnitPath) {
-            linkedListE = rwxResolveFlowField((DynamicUnitPath) this.D);
-        } else {
-            // RWX：-Drwx.pathing=2 走并行新求解器（A* + 边界安全的吸附策略），默认仍用旧实现。
-            linkedListE = rwxUseSolver2() ? RwxPathSolver2.solve(this, this.D) : e();
-            if (PATH_STATS) {
-                solvedCount++;
-            }
+        LinkedList linkedListE = e();
+        if (PATH_STATS) {
+            solvedCount++;
         }
         synchronized (this.C.G) {
             this.D.f();
@@ -306,36 +256,10 @@ public final class PathSolver implements Runnable {
         return (iAbs == 4 || iAbs == 5) ? 0 : 25;
     }
 
-    // RWX：假终点（求解器自己选的「最近可达点」）离真目标超过这么多格，就不再开过去。
-    // 触发场景：运输船装了陆军后被派到岸边/陆地上，WATER 图上陆地全 -1，全图扫描把终点
-    // 丢到地图边缘，船一路开到边界停住。宁可原地等冷却，也不要横穿全图。
-    private static final int RWX_FAKE_END_MAX_TILES = 16;
     // RWX：clearance 惩罚倍数（越大越远离障碍；1=原版）
     private static final int RWX_CLEARANCE_WEIGHT = 6;
-    private static int RWX_FAKEEND_LOG_N = 0;
-    // RWX：g()（逐帧动态重算）调用记录仪。g() 返回 void、只写 flowField，没法在游戏外直接跑，
-    // 所以先把真实调用录成 CSV，再用实验台上的 A* 重放同一批起终点做对照。
-    private static int rwxScanN = 0;
-    private static boolean rwxScanHeaderDone = false;
-
-    private static synchronized void rwxScanDump(String tag, int gw, int gh, int sx, int sy, int ex, int ey, String mtype) {
-        try {
-            java.io.File f = new java.io.File("logs/rwx-scan.csv");
-            java.io.FileWriter fw = new java.io.FileWriter(f, true);
-            if (!rwxScanHeaderDone) {
-                rwxScanHeaderDone = true;
-                if (f.length() == 0) { fw.write("tag,w,h,sx,sy,ex,ey,mtype\n"); }
-            }
-            fw.write(tag + "," + gw + "," + gh + "," + sx + "," + sy + "," + ex + "," + ey + "," + mtype + "\n");
-            fw.close();
-        } catch (Throwable t) { }
-    }
-
-    private static int rwxSolverLogE = 0;
-    private static int rwxSolverLogG = 0;
 
     public LinkedList e() {
-        if (rwxSolverLogE < 20) { rwxSolverLogE++; io.github.rwx.probe.RwxPerf.out("RWX_SOLVER e #" + rwxSolverLogE + " " + this.g + "x" + this.h); }
         short s;
         int n;
         int n2;
@@ -373,14 +297,6 @@ public final class PathSolver implements Runnable {
             linkedList.clear();
             return linkedList;
         }
-        // RWX：-Drwx.astar=1 时走自研 A*（默认开启，失败自动回退原求解器）。
-        // 起点/终点取本次求解用的 s3,s4（起点）与 n9,n10（终点）。
-        if (!"0".equals(io.github.rwx.probe.RwxFlags.getString("RWX_ASTAR", "rwx.astar", "1"))) {
-            LinkedList rwxA = RwxAStar.find(this, s3, s4, n9, n10);
-            if (rwxA != null && rwxA.size() >= 1) {
-                return rwxPruneFar(rwxA, n9, n10);
-            }
-        }
         if (s3 == n9 && s4 == n10) {
             if (PathEngine.a) {
                 Log.d("RustedWarfare", "no point pathing when start=end");
@@ -396,83 +312,43 @@ public final class PathSolver implements Runnable {
             linkedList.clear();
             return linkedList;
         }
+        // RWX：默认走唯一的 A*（含起点不可走/目标半径/地形组/不可达判定）。
+        // 只有展开超限（返回 null）才回退下面的原版双侧 A*；-Drwx.astar=0 可强制旧实现。
+        if (!"0".equals(io.github.rwx.probe.RwxFlags.getString("RWX_ASTAR", "rwx.astar", "1"))) {
+            LinkedList rwxA = RwxAStar.find(this, s3, s4, n9, n10, s5, path);
+            if (rwxA != null) {
+                if (rwxA.isEmpty()) {
+                    return rwxA;
+                }
+                return rwxPruneFar(rwxA, n9, n10);
+            }
+        }
         int n11 = 0;
         int n12 = n9;
         int n13 = n10;
         short s6 = s5;
-        if (this.e != null) {
-            int n14;
-            short[] sArray = this.e;
-            n5 = sArray[s3 * s2 + s4];
-            n4 = 1;
-            if (n5 == -1) {
-                n4 = 0;
-            } else {
-                for (n14 = (int) (n9 - s5); n14 <= n9 + s5; n14 = (short) (n14 + 1)) {
-                    for (n3 = (short) (n10 - s5); n3 <= n10 + s5; n3 = (short) (n3 + 1)) {
-                        if (n14 < 0 || n14 >= n8 || n3 < 0 || n3 >= s2 || n5 != sArray[n14 * s2 + n3]) continue;
-                        n4 = 0;
-                    }
-                }
+        // RWX：与 RwxAStar 共用 RwxPathRules 判定——目标落在另一个孤立地形组＝这个 movementType
+        // 没有任何地形能抵达目的地，直接判不可达，不再改终点找「最近可达点」。
+        if (!RwxPathRules.sameTerrainGroup(this, s3, s4, n9, n10, s5)) {
+            if (PathEngine.a) {
+                Log.d("RustedWarfare", "end is blocked on isolated groups");
             }
-            if (n4 != 0) {
-                float f;
-                int n15;
-                if (PathEngine.a) {
-                    Log.d("RustedWarfare", "end is blocked on isolated groups");
-                }
-                // RWX：目标落在另一个孤立地形组 = 这个 movementType 没有任何地形能抵达目的地，
-                // 下面只是「走到最近的地方」，不是真的到了。标记出来让单位别再无限重寻路。
-                // RWX：目标落在另一个孤立地形组＝这个兵种根本到不了。
-                // 原逻辑会在这里找「最近的同组格子」当假终点，而且找不到时从全图 (0,0) 开始扫，
-                // 同距离先到先得——落点因此被系统性推到地图西北角（老师实测到的现象）。
-                // 现在直接判不可达，返回空路径，不再改终点。
-                path.endUnreachable = true;
-                linkedList.clear();
-                return linkedList;
-            }
-        }
-        boolean bl2 = true;
-        block6:
-        for (n5 = (int) (n12 - s6); n5 <= n12 + s6; n5 = (short) (n5 + 1)) {
-            for (n4 = (int) (n13 - s6); n4 <= n13 + s6; n4 = (short) (n4 + 1)) {
-                if (n5 < 0 || n5 >= n8 || n4 < 0 || n4 >= s2 || this.a(n5, n4) == -1) continue;
-                bl2 = false;
-                break block6;
-            }
-        }
-        if (bl2) {
-            // RWX：目标半径内一格都过不去（同上，走的是最近可达点，不是目的地）
-            // RWX：目标半径内一格都走不过去＝这里到不了。原逻辑在这里 ±9 格找最近的能走格，
-            // 兜底还会从 (0,0) 全图扫一遍，同距离先到先得——落点于是被推到西北角。
-            // 现在直接判不可达，返回空路径。
             path.endUnreachable = true;
             linkedList.clear();
             return linkedList;
         }
-        if (PathEngine.a && (n12 != n9 || n13 != n10)) {
-            Log.d("RustedWarfare", "Moved end to fakeEndX:" + n12 + " fakeEndY:" + n13);
-        }
-        // RWX：假终点离真目标太远 = 这个 movementType 根本到不了目的地。
-        // 原来会一路开到那个「最近可达点」（常常是地图边界），到了再停住，看起来就是船自己跑去撞墙。
-        if (n12 != n9 || n13 != n10) {
-            int rwxDx = n12 - n9;
-            int rwxDy = n13 - n10;
-            if (rwxDx * rwxDx + rwxDy * rwxDy > RWX_FAKE_END_MAX_TILES * RWX_FAKE_END_MAX_TILES) {
-                if (RWX_FAKEEND_LOG_N < 20) {
-                    RWX_FAKEEND_LOG_N++;
-                    io.github.rwx.probe.RwxPerf.out("RWX_FAKEEND abandon dist=" + (int) Math.sqrt((double) (rwxDx * rwxDx + rwxDy * rwxDy)) + " realEnd=" + n9 + "," + n10 + " fakeEnd=" + n12 + "," + n13 + " type=" + path.movementType);
-                }
-                linkedList.clear();
-                return linkedList;
-            }
+        // RWX：与 RwxAStar 共用判定——目标半径内一格都过不去＝这里到不了。
+        if (!RwxPathRules.goalBoxHasWalkable(this, n9, n10, s5)) {
+            path.endUnreachable = true;
+            linkedList.clear();
+            return linkedList;
         }
         this.o.a(n12, n13);
         this.o.a(0, s3, s4);
         this.p.a(s3, s4);
         this.a((short) n12, (short) n13, s6);
         this.p.a(0, (short) n12, (short) n13);
-        bl2 = false;
+        boolean bl2 = false;
         n5 = 0;
         n4 = -1;
         short s8 = -1;
@@ -512,13 +388,7 @@ public final class PathSolver implements Runnable {
             n = pathPoint3.d(this, by2) ? 1 : 0;
             s = 0;
             if (n5 == 0) {
-                if (pathPoint3.tileX == n12 && pathPoint3.tileY == n13) {
-                    if (PathEngine.a) {
-                        Log.d("RustedWarfare", "Over goal: fakeEnd");
-                    }
-                    s = 1;
-                }
-                if (Utility.abs(pathPoint3.tileX - n9) <= s5 && Utility.abs(pathPoint3.tileY - n10) <= s5) {
+                if (RwxPathRules.withinGoalRadius(pathPoint3.tileX, pathPoint3.tileY, n9, n10, s5)) {
                     if (PathEngine.a) {
                         Log.d("RustedWarfare", "Over goal: real end");
                     }
@@ -813,265 +683,5 @@ public final class PathSolver implements Runnable {
             linkedList2.addFirst((PathPoint) it.next());
         }
         return linkedList2;
-    }
-
-    public void f() {
-        g();
-    }
-
-    public void g() {
-        if (rwxSolverLogG < 20) { rwxSolverLogG++; io.github.rwx.probe.RwxPerf.out("RWX_SOLVER g #" + rwxSolverLogG + " " + this.g + "x" + this.h); }
-        final DynamicUnitPath e = (DynamicUnitPath) this.D;
-        final FlowField b = new FlowField(this.g, this.h);
-        if (PathEngine.l && !GameEngine.getInstance().isMenuBackgroundMap) {
-            Debug.startMethodTracing("pathTrace", 110000000);
-        }
-        final int n = 7;
-        final byte b2 = 0;
-        if (PathEngine.a) {
-            Log.d("RustedWarfare", "starting path for:" + this.n.a.toString());
-        }
-        final PathPoint r = this.r;
-        final PathPoint q = this.q;
-        final int h = this.h;
-        final int g = this.g;
-        this.y = GameEngine.getCurrentTimeMillis();
-        final short h2 = e.startTileX;
-        final short i = e.startTileY;
-        final boolean k = e.k;
-        this.d();
-        this.a(e.movementType, e.startTileX, e.startTileY, e.j);
-        final short l = e.endTileX;
-        final short m = e.endTileY;
-        final short n2 = e.n;
-        final LinkedList list = new LinkedList();
-        if (this.n.a.equals(UnitMovementType.NONE)) {
-            if (PathEngine.a) {
-                Log.d("RustedWarfare", "no point pathing for none");
-            }
-        if (rwxScanN < 400) { rwxScanN++; rwxScanDump("early", this.g, this.h, -1, -1, -1, -1, this.n == null ? "?" : String.valueOf(this.n.a)); }
-            return;
-        }
-        int n3 = 0;
-        short n4 = l;
-        short n5 = m;
-        short short3 = n2;
-        if (this.e != null) {
-            final short[] e2 = this.e;
-            final short integer1 = e2[h2 * h + i];
-            boolean b3 = true;
-            if (integer1 == -1) {
-                b3 = false;
-            } else {
-                for (short n6 = (short) (l - n2); n6 <= l + n2; ++n6) {
-                    for (short n7 = (short) (m - n2); n7 <= m + n2; ++n7) {
-                        if (n6 >= 0) {
-                            if (n6 < g) {
-                                if (n7 >= 0) {
-                                    if (n7 < h) {
-                                        if (integer1 == e2[n6 * h + n7]) {
-                                            b3 = false;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // RWX：目标落在另一个孤立地形组＝这个兵种到不了。原逻辑 ±25 格找「最近的同组格子」，
-        // 找不到就从 (0,0) 全图扫，同距离先到先得——落点被推到地图边缘（老师实测的边缘航点）。
-        // 现在直接判不可达，不改终点。
-        if (b3) {
-            e.endUnreachable = true;
-        if (rwxScanN < 400) { rwxScanN++; rwxScanDump("early", this.g, this.h, -1, -1, -1, -1, this.n == null ? "?" : String.valueOf(this.n.a)); }
-            return;
-        }
-        }
-        int j = 1;
-        short integer1;
-        Label_0876:
-        for (integer1 = (short) (n4 - short3); integer1 <= n4 + short3; ++integer1) {
-            for (short integer2 = (short) (n5 - short3); integer2 <= n5 + short3; ++integer2) {
-                if (integer1 >= 0) {
-                    if (integer1 < g) {
-                        if (integer2 >= 0) {
-                            if (integer2 < h) {
-                                if (this.a(integer1, integer2) != -1) {
-                                    j = 0;
-                                    break Label_0876;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // RWX：目标半径内一格都走不过去＝到不了。原来 ±9 格找最近能走格，兜底再从 (0,0) 全图扫，
-        // 落点同样被推到边缘。现在直接判不可达，不改终点。
-        if (j != 0) {
-            e.endUnreachable = true;
-        if (rwxScanN < 400) { rwxScanN++; rwxScanDump("early", this.g, this.h, -1, -1, -1, -1, this.n == null ? "?" : String.valueOf(this.n.a)); }
-            return;
-        }
-        if (PathEngine.a && (n4 != l || n5 != m)) {
-            Log.d("RustedWarfare", "Moved end to fakeEndX:" + (int) n4 + " fakeEndY:" + (int) n5);
-        }
-        this.o.a(n4, n5);
-        this.o.a(0, h2, i);
-        this.p.a(h2, i);
-        this.a(n4, n5, short3);
-        this.p.a(0, n4, n5);
-        j = 0;
-        short integer2 = -1;
-        short n6 = -1;
-        short n7 = -1;
-        short n13 = -1;
-        short n9 = 0;
-        while (j == 0) {
-            ++n9;
-            if (e.w) {
-        if (rwxScanN < 400) { rwxScanN++; rwxScanDump("early", this.g, this.h, -1, -1, -1, -1, this.n == null ? "?" : String.valueOf(this.n.a)); }
-                return;
-            }
-            ++n3;
-            byte byte2 = 0;
-            byte2 = 1;
-            final PathOpenListPool p = this.p;
-            final PathOpenListNode c = p.c();
-            if (c == null) {
-                break;
-            }
-            final PathPoint a = q.a(c);
-            final int a2 = a.a(this, byte2);
-            final byte integer3 = (byte) (b.a(a) - 1);
-            final boolean b4 = b.b(a);
-            b.a(a, true);
-            byte b5 = 7;
-            byte b6;
-            if (b4) {
-                b6 = 0;
-                b5 = 7;
-            } else {
-                byte b7 = 2;
-                if (this.f != null && this.f[a.tileX * h + a.tileY] > 1) {
-                    b7 = 1;
-                }
-                b6 = (byte) (integer3 - b7);
-                b5 = (byte) (integer3 + b7);
-            }
-            for (byte b7 = b6; b7 <= b5; ++b7) {
-                r.a(a);
-                byte integer4 = b7;
-                if (integer4 > 7) {
-                    integer4 -= 8;
-                }
-                if (integer4 < 0) {
-                    integer4 += 8;
-                }
-                if (integer4 == 0) {
-                    final PathPoint pathPoint = r;
-                    ++pathPoint.tileX;
-                }
-                if (integer4 == 1) {
-                    final PathPoint pathPoint2 = r;
-                    ++pathPoint2.tileX;
-                    final PathPoint pathPoint3 = r;
-                    ++pathPoint3.tileY;
-                }
-                if (integer4 == 2) {
-                    final PathPoint pathPoint4 = r;
-                    ++pathPoint4.tileY;
-                }
-                if (integer4 == 3) {
-                    final PathPoint pathPoint5 = r;
-                    ++pathPoint5.tileY;
-                    final PathPoint pathPoint6 = r;
-                    --pathPoint6.tileX;
-                }
-                if (integer4 == 4) {
-                    final PathPoint pathPoint7 = r;
-                    --pathPoint7.tileX;
-                }
-                if (integer4 == 5) {
-                    final PathPoint pathPoint8 = r;
-                    --pathPoint8.tileX;
-                    final PathPoint pathPoint9 = r;
-                    --pathPoint9.tileY;
-                }
-                if (integer4 == 6) {
-                    final PathPoint pathPoint10 = r;
-                    --pathPoint10.tileY;
-                }
-                if (integer4 == 7) {
-                    final PathPoint pathPoint11 = r;
-                    --pathPoint11.tileY;
-                    final PathPoint pathPoint12 = r;
-                    ++pathPoint12.tileX;
-                }
-                if (r.tileX >= 0) {
-                    if (r.tileX < g) {
-                        if (r.tileY >= 0) {
-                            if (r.tileY < h) {
-                                final int a3 = r.a(this);
-                                if (a3 != -1) {
-                                    final int a4 = r.a(this, byte2);
-                                    if (!b.c(r)) {
-                                        int integer5;
-                                        if (r.tileX != a.tileX && r.tileY != a.tileY) {
-                                            if (this.a(r.tileX, a.tileY) == -1) {
-                                                continue;
-                                            }
-                                            if (this.a(a.tileX, r.tileY) == -1) {
-                                                continue;
-                                            }
-                                            integer5 = a2 + (14 + a3) + 1;
-                                        } else {
-                                            integer5 = a2 + (10 + a3) + 1;
-                                        }
-                                        if (integer3 != integer4 && !b4) {
-                                            integer5 += b(integer3, integer4);
-                                        }
-                                        if (this.f != null) {
-                                            integer5 += (4 - this.f[r.tileX * h + r.tileY]) * n;
-                                        }
-                                        if (b2 > 0 && this.f != null && this.f[r.tileX * h + r.tileY] <= b2) {
-                                            integer5 += 100;
-                                        }
-                                        if (a4 < this.i || integer5 < a4) {
-                                            b.a(r, (byte) (integer4 + 1));
-                                            b.a(r, false);
-                                            r.a(this, byte2, integer5);
-                                            p.a(integer5 - this.i, r.tileX, r.tileY);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (PathEngine.a) {
-            Log.d("RustedWarfare", "grid path finshed in :" + (int) n9 + " ticks");
-            final long currentTimeMillis = System.currentTimeMillis() - this.y;
-            Log.d("RustedWarfare", "grid path done in:" + currentTimeMillis);
-        }
-        final long currentTimeMillis = System.currentTimeMillis();
-        b.c = n4;
-        b.d = n5;
-        e.flowField = b;
-        // RWX：刚建好的场进共享池，后续同簇目标的单位直接复用，不再各自跑一遍全图 Dijkstra。
-        io.github.rwx.pathing.RwxFlowFieldPool.publish(e.movementType, e.endTileX, e.endTileY, b, GameEngine.getInstance().currentTick);
-        PathEngine.e = e;
-        this.z = GameEngine.getCurrentTimeMillis();
-        if (PathEngine.a) {
-            Log.d("RustedWarfare", "path(" + e.pathId + ") finished in:" + (this.z - this.y));
-        }
-        if (PathEngine.l && !GameEngine.getInstance().isMenuBackgroundMap) {
-            Debug.stopMethodTracing();
-            PathEngine.l = false;
-        }
-        if (rwxScanN < 400) { rwxScanN++; rwxScanDump("done", this.g, this.h, h2, i, l, m, this.n == null ? "?" : String.valueOf(this.n.a)); }
     }
 }

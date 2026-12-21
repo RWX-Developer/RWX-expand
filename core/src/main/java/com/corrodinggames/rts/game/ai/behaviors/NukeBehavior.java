@@ -40,7 +40,7 @@ public class NukeBehavior extends UnitAIBehavior {
     public void tryLaunchNuke(AIController aIController, OrderableUnit orderableUnit) {
         AbstractUnitAction abstractUnitActionA = AIUnitActionUtils.findAvailableAction(aIController, orderableUnit, ActionType.launch);
         if (abstractUnitActionA != null) {
-            if (abstractUnitActionA.b(orderableUnit) && abstractUnitActionA.canAfford((BaseUnit) orderableUnit, false)) {
+            if (!abstractUnitActionA.isNotAvailable(orderableUnit) && abstractUnitActionA.b(orderableUnit) && abstractUnitActionA.canAfford((BaseUnit) orderableUnit, false)) {
                 PointF pointFD = getNukeTargetPosition(aIController, orderableUnit);
                 if (pointFD != null) {
                     aIController.c("nuke: launching at:" + pointFD.x + ", " + pointFD.y);

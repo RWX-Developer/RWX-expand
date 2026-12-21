@@ -414,7 +414,15 @@ public final class PathCostMap {
             }
         }
         GameEngine.getCurrentTimeMillis();
-        this.e = new byte[this.width * this.height];
+        // RWX：数组池化（见 RwxByteArrayPool）。旧数组可能仍被在途 Path 快照引用，
+        // 所以不是原地复用，而是从池里取一块新的、把旧的那份引用计数减一。
+        byte[] rwxOldE = this.e;
+        int rwxLen = this.width * this.height;
+        this.e = io.github.rwx.util.RwxByteArrayPool.acquire(rwxLen);
+        java.util.Arrays.fill(this.e, (byte) 0);
+        if (rwxOldE != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(rwxOldE);
+        }
         byte[] bArr = this.e;
         if (this.a.equals(UnitMovementType.AIR)) {
             return;
@@ -447,7 +455,13 @@ public final class PathCostMap {
     public void e() {
         GameEngine.getCurrentTimeMillis();
         final int c = this.height;
-        this.f = new byte[this.width * c];
+        // RWX：同 c()，单位代价表数组也走引用计数池化。
+        byte[] rwxOldF = this.f;
+        this.f = io.github.rwx.util.RwxByteArrayPool.acquire(this.width * c);
+        java.util.Arrays.fill(this.f, (byte) 0);
+        if (rwxOldF != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(rwxOldF);
+        }
         if (this.a.equals(UnitMovementType.AIR)) {
             return;
         }

@@ -2638,6 +2638,35 @@ public class CustomUnitConfigParser {
                     customUnitConfig.autoTriggerConditionsEveryFrame = (CustomUnitCondition[]) fastArrayList.toArray(new CustomUnitCondition[0]);
                     customUnitConfig.autoTriggerConditionsEvery4Frames = (CustomUnitCondition[]) fastArrayList2.toArray(new CustomUnitCondition[0]);
                     customUnitConfig.autoTriggerConditionsEvery8Frames = (CustomUnitCondition[]) fastArrayList3.toArray(new CustomUnitCondition[0]);
+                    // RWX 触发器事件化：解析期给条件分配序号并做依赖分类（供 CustomUnit.rwxTrigBucket 跳过无效求值）。
+                    int rwxTrigIdx = 0;
+                    rwxTrigIdx = com.corrodinggames.rts.game.units.custom.logicBooleans.RwxTriggerDeps.initConditions(
+                            customUnitConfig.autoTriggerConditionsEveryFrame, rwxTrigIdx);
+                    rwxTrigIdx = com.corrodinggames.rts.game.units.custom.logicBooleans.RwxTriggerDeps.initConditions(
+                            customUnitConfig.autoTriggerConditionsEvery4Frames, rwxTrigIdx);
+                    rwxTrigIdx = com.corrodinggames.rts.game.units.custom.logicBooleans.RwxTriggerDeps.initConditions(
+                            customUnitConfig.autoTriggerConditionsEvery8Frames, rwxTrigIdx);
+                    // RWX 同类合并：有恒真条件的配置才会在冷却到期时整批执行动作，按同类单位错峰分批。
+                    // 短冷却配置（如 5 帧资源上限）不参与分批，避免把周期拉长；它们主要靠 requireConditional 负结果缓存降本。
+                    boolean rwxHasAlways = false;
+                    CustomUnitCondition[][] rwxBuckets = {
+                            customUnitConfig.autoTriggerConditionsEveryFrame,
+                            customUnitConfig.autoTriggerConditionsEvery4Frames,
+                            customUnitConfig.autoTriggerConditionsEvery8Frames};
+                    for (int rb = 0; rb < rwxBuckets.length && !rwxHasAlways; rb++) {
+                        CustomUnitCondition[] arr = rwxBuckets[rb];
+                        if (arr == null) {
+                            continue;
+                        }
+                        for (int ri = 0; ri < arr.length; ri++) {
+                            if (arr[ri] != null && arr[ri].rwxAlwaysTrue) {
+                                rwxHasAlways = true;
+                                break;
+                            }
+                        }
+                    }
+                    customUnitConfig.rwxTrigHasAlwaysTrue = rwxHasAlways;
+                    customUnitConfig.rwxTrigBatchEligible = rwxHasAlways && customUnitConfig.autoTriggerCooldownTime >= 16.0f;
                 }
                 if (customUnitConfig.actionHandlers != null && customUnitConfig.actionHandlers.size() > 0) {
                     Iterator it6 = customUnitConfig.actionHandlers.iterator();

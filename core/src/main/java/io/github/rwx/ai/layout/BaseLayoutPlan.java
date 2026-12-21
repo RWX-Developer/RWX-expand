@@ -425,14 +425,20 @@ public final class BaseLayoutPlan {
         for (int role = 0; role < ROLE_COUNT; role++) {
             sum += quota[role];
         }
+        // RWX：配额超出格子数时，原来 shrinkOrder 第一个削的是海军工厂，小基地（cells=9/16）
+        // 会被削成 naval=0 → 该阵营永远没有海军工厂落点（实测 MC 阵营 team3/7：naval=0，
+        // MC海军工厂3 被 pick 452/61 次但全部 no-location-audit-rejected + fallback-no-place，
+        // 从未成功下发过建造令）。海军是长期战略需求（有水的图就该有），降为最后才削，
+        // 且削完至少给 1 格保底（n>=4 时，保证该阵营有海军工厂落点）。
+        boolean rwxHadNaval = quota[BaseGridPlanner.ROLE_NAVAL_FACTORY] > 0;
         if (sum > n) {
             int[] shrinkOrder = {
-                    BaseGridPlanner.ROLE_NAVAL_FACTORY,
-                    BaseGridPlanner.ROLE_AIR_FACTORY,
                     BaseGridPlanner.ROLE_TECH,
                     BaseGridPlanner.ROLE_DEFENSE,
                     BaseGridPlanner.ROLE_PRODUCTION,
-                    BaseGridPlanner.ROLE_ECONOMY
+                    BaseGridPlanner.ROLE_AIR_FACTORY,
+                    BaseGridPlanner.ROLE_ECONOMY,
+                    BaseGridPlanner.ROLE_NAVAL_FACTORY
             };
             int excess = sum - n;
             for (int i = 0; i < shrinkOrder.length && excess > 0; i++) {
@@ -440,6 +446,20 @@ public final class BaseLayoutPlan {
                 int cut = Math.min(quota[role], excess);
                 quota[role] -= cut;
                 excess -= cut;
+            }
+            if (rwxHadNaval && n >= 4 && quota[BaseGridPlanner.ROLE_NAVAL_FACTORY] < 1) {
+                // 保底 1 格：从当前最大的非海军配额里挪一格（科技/经济优先挪）
+                for (int role : new int[]{BaseGridPlanner.ROLE_TECH, BaseGridPlanner.ROLE_ECONOMY,
+                        BaseGridPlanner.ROLE_DEFENSE, BaseGridPlanner.ROLE_PRODUCTION}) {
+                    if (quota[role] > 1) {
+                        quota[role]--;
+                        quota[BaseGridPlanner.ROLE_NAVAL_FACTORY] = 1;
+                        break;
+                    }
+                }
+                if (quota[BaseGridPlanner.ROLE_NAVAL_FACTORY] < 1) {
+                    quota[BaseGridPlanner.ROLE_NAVAL_FACTORY] = 1;
+                }
             }
         }
         int used = 0;

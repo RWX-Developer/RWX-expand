@@ -11,4 +11,13 @@ public final class CanvasDrawCommand {
     public float d;
     public float e;
     public float f;
+    // RWX：int 参数改放固定字段，去掉录制时的 Integer 装箱
+    public int p;
+    public int q;
+    public int r;
+    public int s;
+    // RWX：boolean 参数走原始字段，去掉录制时 Boolean.valueOf 装箱
+    public boolean rwxBool;
+    // RWX：录制时预算好的存取栈变化：1=save/saveLayer，-1=restore，0=其它
+    public byte rwxDepthKind;
 }

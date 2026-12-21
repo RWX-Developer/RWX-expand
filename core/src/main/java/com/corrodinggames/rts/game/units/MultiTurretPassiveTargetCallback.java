@@ -17,6 +17,9 @@ public class MultiTurretPassiveTargetCallback extends FilteredUnitCallback {
     /* JADX INFO: renamed from: c */
     public boolean[] isTurretSelectable = new boolean[31];
 
+    // RWX：缓存每个炮塔的最小射程平方（A(i)），避免逐候选逐炮塔虚调用。
+    private final float[] minRangeByTurret = new float[31];
+
     /* JADX INFO: renamed from: d */
     int turretCount;
 
@@ -50,6 +53,7 @@ public class MultiTurretPassiveTargetCallback extends FilteredUnitCallback {
                 turretTargetSearchRange = targetSearchRange;
             }
             this.bestDistanceSqByTurret[i] = (turretTargetSearchRange * turretTargetSearchRange) + 1.0f;
+            this.minRangeByTurret[i] = orderableUnit.A(i);
             this.isTurretSelectable[i] = false;
             if (orderableUnit.getLinkedTurretIndex(i) == -1 && orderableUnit.movementLevels[i].targetUnit == null) {
                 this.isTurretSelectable[i] = true;
@@ -69,6 +73,18 @@ public class MultiTurretPassiveTargetCallback extends FilteredUnitCallback {
 
     @Override // com.corrodinggames.rts.game.units.spatial.UnitSpatialCallback
     public void callback(OrderableUnit orderableUnit, float f, BaseUnit baseUnit) {
+        // RWX：先算距离并确认至少有一个可选炮塔能因此变近，否则不必做 b()/标签逻辑求值。
+        float fDistanceSq = Utility.distanceSq(orderableUnit.posX, orderableUnit.posY, baseUnit.posX, baseUnit.posY);
+        boolean anyTurretCanUse = false;
+        for (int i = 0; i < this.turretCount; i++) {
+            if (this.isTurretSelectable[i] && fDistanceSq < this.bestDistanceSqByTurret[i] && fDistanceSq > this.minRangeByTurret[i]) {
+                anyTurretCanUse = true;
+                break;
+            }
+        }
+        if (!anyTurretCanUse) {
+            return;
+        }
         if (orderableUnit.b(baseUnit, true)) {
             this.callbackCount++;
             if (this.requireEnemyCanAttackOwner) {
@@ -80,9 +96,8 @@ public class MultiTurretPassiveTargetCallback extends FilteredUnitCallback {
                     return;
                 }
             }
-            float fDistanceSq = Utility.distanceSq(orderableUnit.posX, orderableUnit.posY, baseUnit.posX, baseUnit.posY);
             for (int i = 0; i < this.turretCount; i++) {
-                if (this.isTurretSelectable[i] && orderableUnit.a(i, baseUnit, true, false) && fDistanceSq < this.bestDistanceSqByTurret[i] && fDistanceSq > orderableUnit.A(i)) {
+                if (this.isTurretSelectable[i] && orderableUnit.a(i, baseUnit, true, false) && fDistanceSq < this.bestDistanceSqByTurret[i] && fDistanceSq > this.minRangeByTurret[i]) {
                     this.bestDistanceSqByTurret[i] = fDistanceSq;
                     orderableUnit.movementLevels[i].targetUnit = baseUnit;
                 }

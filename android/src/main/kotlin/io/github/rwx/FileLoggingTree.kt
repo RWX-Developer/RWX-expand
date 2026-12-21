@@ -1,9 +1,10 @@
 package io.github.rwx
 
 import android.util.Log
+import io.github.rwx.log.RwxLog
 import timber.log.Timber
-import java.io.*
-import java.nio.charset.StandardCharsets
+import java.io.Closeable
+import java.io.File
 import java.time.Clock
 import java.time.format.DateTimeFormatter
 import java.util.*
@@ -11,40 +12,25 @@ import java.util.*
 internal class FileLoggingTree(
     private val logFile: File,
     private val minimumPriority: Int = Log.VERBOSE,
-    private val maxFileSizeBytes: Long = DEFAULT_MAX_FILE_SIZE_BYTES,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : Timber.Tree(), Closeable {
-    private val lock = Any()
-    private var output: OutputStream? = null
-    private var writeErrorReported = false
-
-    init {
-        require(maxFileSizeBytes > 0) { "maxFileSizeBytes must be greater than zero" }
-    }
 
     override fun isLoggable(tag: String?, priority: Int): Boolean = priority >= minimumPriority
 
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-        val entry = formatEntry(priority, tag, message).toByteArray(StandardCharsets.UTF_8)
-        synchronized(lock) {
-            try {
-                rotateIfNeeded(entry.size.toLong())
-                val stream = output ?: openOutput().also { output = it }
-                stream.write(entry)
-                stream.flush()
-                writeErrorReported = false
-            } catch (error: IOException) {
-                handleWriteError(error)
-            } catch (error: SecurityException) {
-                handleWriteError(error)
-            }
+        // RWX：按行前缀分流：战斗/性能/全量/启动日志进各自文件，其余写主日志。
+        // 原来所有行都堆在 logs/rwx.log 一个文件里，一场长局把战斗与性能行混在一起。
+        val entry = formatEntry(priority, tag, message)
+        val category = RwxLog.classify(message)
+        if (category == RwxLog.MAIN) {
+            RwxLog.writeToFile(logFile, entry)
+        } else {
+            RwxLog.write(category, entry)
         }
     }
 
     override fun close() {
-        synchronized(lock) {
-            closeOutput()
-        }
+        // 每个行写都会 flush，这里没有需要关闭的持有资源。
     }
 
     private fun formatEntry(priority: Int, tag: String?, message: String): String = buildString {
@@ -60,39 +46,6 @@ internal class FileLoggingTree(
         append('\n')
     }
 
-    private fun rotateIfNeeded(incomingBytes: Long) {
-        if (!logFile.isFile || logFile.length() == 0L) return
-        if (logFile.length() + incomingBytes <= maxFileSizeBytes) return
-
-        closeOutput()
-        val backupFile = File(logFile.parentFile, "${logFile.name}.1")
-        if (backupFile.exists() && !backupFile.delete()) return
-        logFile.renameTo(backupFile)
-    }
-
-    private fun openOutput(): OutputStream {
-        logFile.parentFile?.mkdirs()
-        return BufferedOutputStream(FileOutputStream(logFile, true))
-    }
-
-    private fun handleWriteError(error: Exception) {
-        closeOutput()
-        if (!writeErrorReported) {
-            writeErrorReported = true
-            Log.e(ERROR_TAG, "Unable to write file log", error)
-        }
-    }
-
-    private fun closeOutput() {
-        try {
-            output?.close()
-        } catch (_: IOException) {
-            // The tree must not fail application shutdown because the log could not be flushed.
-        } finally {
-            output = null
-        }
-    }
-
     private fun priorityName(priority: Int): String = when (priority) {
         Log.VERBOSE -> "TRACE"
         Log.DEBUG -> "DEBUG"
@@ -104,9 +57,7 @@ internal class FileLoggingTree(
     }
 
     private companion object {
-        const val DEFAULT_MAX_FILE_SIZE_BYTES: Long = 20L * 1024L * 1024L
         const val DEFAULT_TAG: String = "App"
-        const val ERROR_TAG: String = "FileLoggingTree"
         const val PRIORITY_WIDTH: Int = 5
         val TIMESTAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter
             .ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)

@@ -126,17 +126,30 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(float f, float f2, float f3, float f4, Region.Op op) {
-        a(CanvasDrawOperation.c, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3), Float.valueOf(f4), op, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.c);
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
+        rwxCmd.e = f3;
+        rwxCmd.f = f4;
+        rwxCmd.b[0] = op;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(float f, float f2, float f3, float f4) {
-        a(CanvasDrawOperation.d, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3), Float.valueOf(f4), (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.d);
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
+        rwxCmd.e = f3;
+        rwxCmd.f = f4;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int i, int i2, int i3, int i4) {
-        a(CanvasDrawOperation.e, Integer.valueOf(i), Integer.valueOf(i2), Integer.valueOf(i3), Integer.valueOf(i4), (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.e);
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.r = i3;
+        rwxCmd.s = i4;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -166,12 +179,21 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void b(int i, int i2, int i3, int i4) {
-        a(CanvasDrawOperation.k, Integer.valueOf(i), Integer.valueOf(i2), Integer.valueOf(i3), Integer.valueOf(i4), (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.k);
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.r = i3;
+        rwxCmd.s = i4;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(RectF rectF, float f, float f2, boolean z, Paint paint) {
-        a(CanvasDrawOperation.l, this.h.a(rectF), Float.valueOf(f), Float.valueOf(f2), Boolean.valueOf(z), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.l);
+        rwxCmd.b[0] = this.h.a(rectF);
+        rwxCmd.rwxBool = z;
+        rwxCmd.b[2] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -203,36 +225,68 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int[] iArr, int i, int i2, float f, float f2, int i3, int i4, boolean z, Paint paint) {
-        GLDrawCommand gLDrawCommandA = a(CanvasDrawOperation.q, iArr, Integer.valueOf(i), Integer.valueOf(i2), Integer.valueOf(i3), Integer.valueOf(i4), Boolean.valueOf(z), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null);
+        // RWX：int/boolean 参数走原始字段，避免每次录制装箱
+        GLDrawCommand gLDrawCommandA = a(CanvasDrawOperation.q);
+        gLDrawCommandA.b[0] = iArr;
+        gLDrawCommandA.p = i;
+        gLDrawCommandA.q = i2;
+        gLDrawCommandA.r = i3;
+        gLDrawCommandA.s = i4;
+        gLDrawCommandA.rwxBool = z;
+        gLDrawCommandA.b[6] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
         gLDrawCommandA.c = f;
         gLDrawCommandA.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int[] iArr, int i, int i2, int i3, int i4, int i5, int i6, boolean z, Paint paint) {
-        GLDrawCommand gLDrawCommandA = a(CanvasDrawOperation.r, iArr, Integer.valueOf(i), Integer.valueOf(i2), Integer.valueOf(i5), Integer.valueOf(i6), Boolean.valueOf(z), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null);
+        // RWX：int/boolean 参数走原始字段，避免每次录制装箱
+        GLDrawCommand gLDrawCommandA = a(CanvasDrawOperation.r);
+        gLDrawCommandA.b[0] = iArr;
+        gLDrawCommandA.p = i;
+        gLDrawCommandA.q = i2;
         gLDrawCommandA.c = i3;
         gLDrawCommandA.d = i4;
+        gLDrawCommandA.t = i5;
+        gLDrawCommandA.u = i6;
+        gLDrawCommandA.rwxBool = z;
+        gLDrawCommandA.b[8] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(UnitTexture unitTexture, int i, int i2, float[] fArr, int i3, int[] iArr, int i4, Paint paint) {
-        a(CanvasDrawOperation.s, unitTexture, Integer.valueOf(i), Integer.valueOf(i2), fArr, Integer.valueOf(i3), iArr, Integer.valueOf(i4), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint);
+        // RWX：int 参数走原始字段，避免每次录制装箱
+        GLDrawCommand gLDrawCommandA = a(CanvasDrawOperation.s);
+        gLDrawCommandA.b[0] = unitTexture;
+        gLDrawCommandA.p = i;
+        gLDrawCommandA.q = i2;
+        gLDrawCommandA.b[3] = fArr;
+        gLDrawCommandA.r = i3;
+        gLDrawCommandA.b[5] = iArr;
+        gLDrawCommandA.s = i4;
+        gLDrawCommandA.b[7] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(float f, float f2, float f3, Paint paint) {
-        a(CanvasDrawOperation.t, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.t);
+        rwxCmd.b[0] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
+        rwxCmd.e = f3;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int i, PorterDuff.Mode mode) {
-        a(CanvasDrawOperation.u, Integer.valueOf(i), mode);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.u);
+        rwxCmd.b[0] = mode;
+        rwxCmd.p = i;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int i) {
-        a(CanvasDrawOperation.v, Integer.valueOf(i), (Object) null, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.v);
+        rwxCmd.p = i;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -250,7 +304,11 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(float[] fArr, int i, int i2, Paint paint) {
-        a(CanvasDrawOperation.x, fArr, Integer.valueOf(i), Integer.valueOf(i2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.x);
+        rwxCmd.b[0] = fArr;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -290,12 +348,19 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.F, Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.F);
+        rwxCmd.b[0] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void b(float[] fArr, int i, int i2, Paint paint) {
-        a(CanvasDrawOperation.G, fArr, Integer.valueOf(i), Integer.valueOf(i2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.G);
+        rwxCmd.b[0] = fArr;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -305,7 +370,12 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(char[] cArr, int i, int i2, float[] fArr, Paint paint) {
-        a(CanvasDrawOperation.I, cArr, Integer.valueOf(i), Integer.valueOf(i2), fArr, !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.I);
+        rwxCmd.b[0] = cArr;
+        rwxCmd.b[1] = fArr;
+        rwxCmd.b[2] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -315,33 +385,20 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(int i, int i2, int i3) {
-        a(CanvasDrawOperation.K, Integer.valueOf(i), Integer.valueOf(i2), Integer.valueOf(i3), (Object) null, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.K);
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.r = i3;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void b(float f, float f2, float f3, float f4, Paint paint) {
-        if (!(paint instanceof UniquePaint)) {
-            paint = this.f.a(paint);
-        }
-        CanvasDrawOperation canvasDrawOperation = CanvasDrawOperation.L;
-        Float fValueOf = Float.valueOf(f);
-        Float fValueOf2 = Float.valueOf(f2);
-        Float fValueOf3 = Float.valueOf(f3);
-        Float fValueOf4 = Float.valueOf(f4);
-        DrawCommandList drawCommandList = this.k;
-        int i = this.l;
-        if (i >= drawCommandList.f754a) {
-            drawCommandList.a(new GLDrawCommand(this));
-        }
-        GLDrawCommand gLDrawCommand = drawCommandList.b[i];
-        gLDrawCommand.f753a = canvasDrawOperation;
-        Object[] objArr = gLDrawCommand.b;
-        objArr[0] = fValueOf;
-        objArr[1] = fValueOf2;
-        objArr[2] = fValueOf3;
-        objArr[3] = fValueOf4;
-        objArr[4] = paint;
-        this.l++;
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.L);
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
+        rwxCmd.e = f3;
+        rwxCmd.f = f4;
+        rwxCmd.b[0] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -364,37 +421,75 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(RectF rectF, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.O, this.h.a(rectF), Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.O);
+        rwxCmd.b[0] = this.h.a(rectF);
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(char[] cArr, int i, int i2, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.P, cArr, Integer.valueOf(i), Integer.valueOf(i2), Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.P);
+        rwxCmd.b[0] = cArr;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(CharSequence charSequence, int i, int i2, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.Q, charSequence, Integer.valueOf(i), Integer.valueOf(i2), Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.Q);
+        rwxCmd.b[0] = charSequence;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(String str, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.R, str, Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.R);
+        rwxCmd.b[0] = str;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(String str, int i, int i2, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.S, str, Integer.valueOf(i), Integer.valueOf(i2), Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.S);
+        rwxCmd.b[0] = str;
+        rwxCmd.b[1] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(char[] cArr, int i, int i2, Path path, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.T, cArr, Integer.valueOf(i), Integer.valueOf(i2), path, Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.T);
+        rwxCmd.b[0] = cArr;
+        rwxCmd.b[1] = path;
+        rwxCmd.b[2] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.p = i;
+        rwxCmd.q = i2;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void a(String str, Path path, float f, float f2, Paint paint) {
-        a(CanvasDrawOperation.U, str, path, Float.valueOf(f), Float.valueOf(f2), !(paint instanceof UniquePaint) ? this.f.a(paint) : paint, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.U);
+        rwxCmd.b[0] = str;
+        rwxCmd.b[1] = path;
+        rwxCmd.b[2] = !(paint instanceof UniquePaint) ? this.f.a(paint) : paint;
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -413,7 +508,8 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void b(int i) {
-        a(CanvasDrawOperation.X, Integer.valueOf(i), (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.X);
+        rwxCmd.p = i;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -461,7 +557,8 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void c(int i) {
-        a(CanvasDrawOperation.ai, Integer.valueOf(i), (Object) null, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.ai);
+        rwxCmd.p = i;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
@@ -476,7 +573,9 @@ public final class DeferredGraphicsInterface extends AbstractGraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface
     public final void b(float f, float f2) {
-        a(CanvasDrawOperation.al, Float.valueOf(f), Float.valueOf(f2), (Object) null, (Object) null, (Object) null, (Object) null, (Object) null, (Object) null);
+        GLDrawCommand rwxCmd = a(CanvasDrawOperation.al);
+        rwxCmd.c = f;
+        rwxCmd.d = f2;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsInterface

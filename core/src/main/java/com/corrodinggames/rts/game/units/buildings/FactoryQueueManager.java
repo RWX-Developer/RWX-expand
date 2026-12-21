@@ -154,6 +154,14 @@ public class FactoryQueueManager {
     }
 
     public Projectile a(PopupQueueAction popupQueueAction, boolean z, PointF pointF, BaseUnit baseUnit) {
+        // RWX 2026-12-21：锁定动作（[action_*] 的 isLocked/isLockedAlt/isLockedAlt2 为真，UI 显示 Locked）
+        // 不允许再入队。这里是队列最终入口，挡在所有下发来源（AI 决策、Command、触发器）之后。
+        // 只挡 z=false（入队）；z=true 是取消队列项，必须放行。
+        // 注意：alsoQueueAction 的子动作（isVisible:false 的隐藏动作）一般没有 isLocked 条件，
+        // isNotAvailable 为 false，不受影响。
+        if (!z && this.a != null && popupQueueAction.isNotAvailable(this.a)) {
+            return null;
+        }
         Projectile projectile = new Projectile();
         projectile.j = popupQueueAction.getActionId();
         projectile.targetPoint = pointF;
@@ -433,8 +441,21 @@ public class FactoryQueueManager {
         if (abstractUnitAction instanceof PopupQueueAction) {
             PopupQueueAction popupQueueAction = (PopupQueueAction) abstractUnitAction;
             if (!z) {
-                if (abstractUnitAction.canAfford((BaseUnit) this.a, false) && abstractUnitAction.b(this.a)) {
-                    if ((!popupQueueAction.isHighPriority() || this.a.team.getNonBuildingUnitCountIncludingQueued() < this.a.team.getUnitCap()) && popupQueueAction.getPrice().c(this.a)) {
+                // RWX 2026-12-21：显式拦截锁定动作（canAfford 内部虽已判 isNotAvailable，这里不再只依赖隐式路径）
+                if (!abstractUnitAction.isNotAvailable(this.a)
+                        && abstractUnitAction.canAfford((BaseUnit) this.a, false)
+                        && abstractUnitAction.b(this.a)) {
+                    // RWX 2026-12-20：AI 的单位上限放宽到 cap+300（与 UnitSpawner 给 AI 触发器刷兵的
+                    // 上限一致）。模组触发器会先把队伍顶到上限之上，若这里仍卡 cap，QueueUnitAction
+                    // （所有 canBuild_* 产兵）会被静默拒收 → 船厂升级后永远不造单位。给 AI 同样的
+                    // 余量后，船厂在 cap..cap+300 区间也能正常接令，同时不会无限膨胀。
+                    int rwxCap = this.a.team.getUnitCap();
+                    if (this.a.team instanceof com.corrodinggames.rts.game.ai.AIController) {
+                        rwxCap += 300;
+                    }
+                    if ((!popupQueueAction.isHighPriority()
+                            || this.a.team.getNonBuildingUnitCountIncludingQueued() < rwxCap)
+                            && popupQueueAction.getPrice().c(this.a)) {
                         return a(popupQueueAction, false, pointF, baseUnit);
                     }
                     return null;
@@ -456,7 +477,9 @@ public class FactoryQueueManager {
         if (abstractUnitAction instanceof PopupQueueAction) {
             PopupQueueAction popupQueueAction = (PopupQueueAction) abstractUnitAction;
             if (!z) {
-                if (abstractUnitAction.canAfford((BaseUnit) this.a, true)) {
+                // RWX 2026-12-21：同上，锁定动作不入队
+                if (!abstractUnitAction.isNotAvailable(this.a)
+                        && abstractUnitAction.canAfford((BaseUnit) this.a, true)) {
                     if ((!popupQueueAction.isHighPriority() || this.a.team.getNonBuildingUnitCountIncludingQueued() < this.a.team.getUnitCap()) && popupQueueAction.getPrice().b(this.a, abstractUnitAction.usesExtraLagHidingInUI())) {
                         a(popupQueueAction, true);
                         return;

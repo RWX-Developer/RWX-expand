@@ -191,6 +191,9 @@ public class DynamicResourcePrice extends PriceCondition {
         if (this.c != 0) {
             baseUnit.unitFlags |= this.c;
         }
+        if (this.d != 0 || this.c != 0) {
+            baseUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_TAG);
+        }
     }
 
     public boolean g(BaseUnit baseUnit) {

@@ -260,7 +260,25 @@ public final class AIController extends PlayerTeam {
     ArrayList unitsToProcess;
 
     /* JADX INFO: renamed from: bK */
-    private static ArrayList tempUnitList = new ArrayList();
+    // RWX：AI 并行后工作线程各自持有临时列表，避免共享 ArrayList 被并发清空/追加。
+    private static final ThreadLocal<ArrayList> tempUnitList = ThreadLocal.withInitial(ArrayList::new);
+    // RWX：对象池（JFR 采样显示对局运行期开局选阵营的临时 ArrayList 是分配热点之一）
+    private static final io.github.rwx.util.RwxObjectPool<ArrayList> RWX_LIST_POOL =
+            new io.github.rwx.util.RwxObjectPool<ArrayList>(
+                    new io.github.rwx.util.RwxObjectPool.Factory<ArrayList>() {
+                        @Override
+                        public ArrayList create() {
+                            return new ArrayList();
+                        }
+                    },
+                    new io.github.rwx.util.RwxObjectPool.Reset<ArrayList>() {
+                        @Override
+                        public void reset(ArrayList value) {
+                            value.clear();
+                        }
+                    }, 8);
+    /** 复用的随机目标点（只读坐标、不长期保留）。 */
+    private final PointF rwxScratchPoint = new PointF();
     public static final UnitList bI = new UnitList();
 
     /* JADX INFO: renamed from: bJ */
@@ -823,6 +841,507 @@ public final class AIController extends PlayerTeam {
         return false;
     }
 
+    /**
+     * RWX 2026-12-19：**本队工厂（全部）的可产单位名单**——直接读工厂的 action 表，
+     * 按 unit-counter-mod 的 {@code FactoryBridge.scanMyFactories/producedUnitTypes} 做法：
+     *
+     * <ol>
+     *   <li>遍历 {@code BaseUnit.bE} 中 teamId 相同、{@code instanceof OrderableUnit} 的工厂；</li>
+     *   <li>{@code getAvailableActions()} 里过滤 {@code !isNotAvailable(u)} && {@code b(u)}，
+     *       跳过 {@code placeBuilding} 与建筑类；</li>
+     *   <li>对 {@code CustomAction}：{@code actionDef.logicActions} → {@code SpawnUnitAction.produceUnits}
+     *       → {@code UnitSpawner.spawnQueue} 的 {@code unitType.c()} —— 才是「这个动作产出的单位」；</li>
+     *   <li>非 CustomAction 的：用 {@code getUnitType()}；</li>
+     *   <li>汇总去重 → 本队工厂可产出的全部 UnitType（20 tick 缓存）。</li>
+     * </ol>
+     *
+     * <p>取代原先「按移动类型从全表筛」的抽取池：那个池子里很多单位本队工厂根本造不了
+     * （实测 `RWX_AI_NAVAL_FAIL_WHY navals=[...:no-action]`），抽中也是白抽。
+     */
+    private long rwxFactoryListTick = -1L;
+    private java.util.ArrayList<UnitType> rwxFactoryList = new java.util.ArrayList<UnitType>();
+
+    /**
+     * 单位池（{@code UnitBuildStrategy.unitPriorities}）的来源——本队工厂可产的单位。
+     * 工厂 action 表的产出（原版工厂产原版单位、模组工厂产模组单位，有对应工厂才进池）；
+     * 建筑类策略池则走 {@link #rwxBuilderBuildableUnits()}。都不再遍历注册表。
+     */
+    public java.util.ArrayList<UnitType> rwxFactoryBuildableUnits() {
+        GameEngine rwxGe = GameEngine.getInstance();
+        long rwxNow = rwxGe == null ? 0L : rwxGe.currentTick;
+        if (this.rwxFactoryListTick < 0L || rwxNow - this.rwxFactoryListTick >= 20L || rwxNow < this.rwxFactoryListTick) {
+            this.rwxFactoryListTick = rwxNow;
+            java.util.ArrayList<UnitType> list = new java.util.ArrayList<UnitType>();
+            // 按工厂来源分池：原版工厂（非 CustomUnitConfig）→ vanilla；模组工厂（CustomUnitConfig）→ mod
+            java.util.HashSet<UnitType> rwxVanillaSet = new java.util.HashSet<UnitType>();
+            java.util.HashSet<UnitType> rwxModSet = new java.util.HashSet<UnitType>();
+            this.rwxScanFactoryUnits(list, rwxVanillaSet, rwxModSet);
+            this.rwxFactoryList = list;
+            // RWX 临时诊断：工厂池内容（限流每 3000 tick 打一次）
+            try {
+                if (rwxNow - rwxPoolDumpTick >= 3000L && list.size() > 0) {
+                    rwxPoolDumpTick = rwxNow;
+                    StringBuilder d = new StringBuilder("RWX_FACTORY_POOL team=" + this.teamId + " tick=" + rwxNow
+                            + " size=" + list.size() + " vanilla=" + rwxVanillaSet.size() + " mod=" + rwxModSet.size() + " [");
+                    for (int di = 0; di < list.size() && di < 24; di++) {
+                        UnitType t = list.get(di);
+                        if (di > 0) d.append(',');
+                        String src = rwxVanillaSet.contains(t) ? "vanilla" : (rwxModSet.contains(t) ? "mod" : "?");
+                        d.append(t.getUnitTypeDescriptionShort()).append('/').append(src);
+                    }
+                    d.append("]");
+                    io.github.rwx.probe.RwxFullProbe.out(d.toString());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return this.rwxFactoryList;
+    }
+
+    /**
+     * 扫描本队工厂（FactoryQueueInterface）的 action 表，收集它们「此刻能造」的单位。
+     *
+     * <p>RWX 2026-12-20：判据收紧为「AI 真能下建造令」：
+     * <ul>
+     *   <li>工厂本身必须是 {@code isEligibleUnitForRandomSelection}（排除建造者本体、不可指挥/不可选单位）——
+     *       与 {@code BaseZone.findFactoryForUnitType} 同口径，否则池里有、下单时被跳过；</li>
+     *   <li>action 必须 {@code !isNotAvailable && b(factory) && !isAiDisabled}：
+     *       {@code b()} 对模组动作就是 {@code isVisible}/{@code isActive} 条件门。隐藏动作
+     *       （{@code hiddenAction_*}，{@code isVisible=false}）的 {@code spawnUnits} 不是可造单位，不进池；
+     *       条件未满足的高价值单位（如 {@code withTag="战略决战"}）也不进池，条件满足后池 hash 变化会重建。</li>
+     * </ul>
+     * 资源/队列/单动作可用性（{@code canAfford}、队列长度）是逐 tick 波动的，不在这里判——
+     * 由 {@link #rwxFactoryCanBuildNow} 在抽取阶段判。
+     */
+    private void rwxScanFactoryUnits(java.util.ArrayList<UnitType> list,
+                                     java.util.HashSet<UnitType> vanillaSet, java.util.HashSet<UnitType> modSet) {
+        try {
+            // RWX 2026-12-20：范围限定在本玩家——只扫本玩家自己的单位快照（rwxTeamUnits），
+            // 不再遍历全局单位注册表 BaseUnit.bE 再按 team 过滤。
+            BaseUnit[] all = this.rwxTeamUnits();
+            int size = Math.min(this.rwxSnapSize, all == null ? 0 : all.length);
+            for (int i = 0; i < size; i++) {
+                BaseUnit u = all[i];
+                if (u == null || u.isDead || !u.isAlive() || !(u instanceof OrderableUnit)) {
+                    continue;
+                }
+                if (u.team != this) {
+                    continue; // 只认本队：严格对象相等，友军（d()）不算
+                }
+                if (!(u instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface)) {
+                    continue;
+                }
+                if (!this.isEligibleUnitForRandomSelection(u)) {
+                    continue; // 建造者本体 / 不可指挥单位不是工厂（findFactoryForUnitType 同样跳过）
+                }
+                final boolean rwxFactoryIsVanilla = !(u.r() instanceof com.corrodinggames.rts.game.units.custom.CustomUnitConfig);
+                final java.util.ArrayList<UnitType> rwxThisFactoryOutputs = new java.util.ArrayList<UnitType>();
+                java.util.ArrayList<AbstractUnitAction> actions = null;
+                try {
+                    actions = u.getAvailableActions();
+                } catch (Throwable ignored) {
+                }
+                if (actions == null) {
+                    continue;
+                }
+                for (int ai = 0; ai < actions.size(); ai++) {
+                    AbstractUnitAction a = actions.get(ai);
+                    if (a == null) {
+                        continue;
+                    }
+                    try {
+                        // 硬不可用 / 条件未满足（isVisible/isActive）/ AI 禁用 → 此刻不能造，不进池
+                        if (a.isNotAvailable(u)) {
+                            continue;
+                        }
+                        if (!a.b((OrderableUnit) u)) {
+                            continue;
+                        }
+                        if (a.isAiDisabled(u)) {
+                            continue;
+                        }
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    try {
+                        if (a.getActionType() == com.corrodinggames.rts.game.units.actions.ActionType.placeBuilding) {
+                            continue; // 放建筑，不是产单位
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    UnitType attached = null;
+                    try {
+                        attached = a.getAttachedUnitType();
+                        if (attached == null) {
+                            attached = a.getUnitType();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (attached != null && attached.isBuildingUnit()) {
+                        continue;
+                    }
+                    // mod 的 producedUnitTypes：CustomAction → logicActions → SpawnUnitAction → spawnQueue
+                    boolean handledAsCustom = false;
+                    boolean rwxAddedAny = false;
+                    if (a instanceof com.corrodinggames.rts.game.units.custom.logic.CustomAction) {
+                        handledAsCustom = true;
+                        try {
+                            com.corrodinggames.rts.game.units.custom.logic.CustomActionDef def =
+                                    ((com.corrodinggames.rts.game.units.custom.logic.CustomAction) a).actionDef;
+                            if (def != null && def.logicActions != null) {
+                                Object[] la = def.logicActions.a();
+                                int ln = def.logicActions.size();
+                                for (int li = 0; li < ln && la != null && li < la.length; li++) {
+                                    Object lo = la[li];
+                                    if (!(lo instanceof com.corrodinggames.rts.game.units.custom.logic.actions.SpawnUnitAction)) {
+                                        continue;
+                                    }
+                                    com.corrodinggames.rts.game.units.custom.UnitSpawner sp =
+                                            ((com.corrodinggames.rts.game.units.custom.logic.actions.SpawnUnitAction) lo).produceUnits;
+                                    if (sp == null) {
+                                        continue;
+                                    }
+                                    for (UnitType pt : sp.rwxSpawnedUnitTypes()) {
+                                        if (pt != null && !list.contains(pt)) {
+                                            list.add(pt);
+                                            rwxAddedAny = true;
+                                            rwxThisFactoryOutputs.add(pt);
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    // CustomAction 里没解析出 spawnQueue 时，用 attached(getUnitType) 兜底
+                    if ((!handledAsCustom || !rwxAddedAny) && attached != null && !attached.isBuildingUnit()) {
+                        if (!list.contains(attached)) {
+                            list.add(attached);
+                            rwxThisFactoryOutputs.add(attached);
+                        }
+                    }
+                }
+                for (int oi = 0; oi < rwxThisFactoryOutputs.size(); oi++) {
+                    UnitType ot = rwxThisFactoryOutputs.get(oi);
+                    if (rwxFactoryIsVanilla) {
+                        if (vanillaSet != null) vanillaSet.add(ot);
+                    } else {
+                        if (modSet != null) modSet.add(ot);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+    private long rwxPoolDumpTick = -1L;
+
+    /**
+     * RWX 2026-12-20：**建筑池（建造池）**——本队建造者（useAsBuilder，isBuilderUnit）的动作表里
+     * 能造的建筑（isBuildingUnit）。与 {@link #rwxFactoryBuildableUnits()}（工厂可产的单位）并列，
+     * 供各 UnitBuildStrategy 的 unitPriorities 构建用（不再遍历注册表 UnitTypeEnum.ae）。
+     * 20 tick 缓存。来源：builder.getAvailableActions() → getAttachedUnitType / getAiConsiderSameAsBuildingUnitType。
+     */
+    private long rwxBuilderListTick = -1L;
+    private java.util.ArrayList<UnitType> rwxBuilderList = new java.util.ArrayList<UnitType>();
+
+    public java.util.ArrayList<UnitType> rwxBuilderBuildableUnits() {
+        GameEngine ge = GameEngine.getInstance();
+        long now = ge == null ? 0L : ge.currentTick;
+        if (this.rwxBuilderListTick < 0L || now - this.rwxBuilderListTick >= 20L || now < this.rwxBuilderListTick) {
+            this.rwxBuilderListTick = now;
+            java.util.ArrayList<UnitType> list = new java.util.ArrayList<UnitType>();
+            try {
+                // RWX 2026-12-20：范围限定在本玩家——只扫本玩家自己的单位快照（rwxTeamUnits）。
+                BaseUnit[] all = this.rwxTeamUnits();
+                int size = Math.min(this.rwxSnapSize, all == null ? 0 : all.length);
+                for (int i = 0; i < size; i++) {
+                    BaseUnit u = all[i];
+                    if (u == null || u.isDead || !u.isAlive() || u.team != this) {
+                        continue;
+                    }
+                    if (!(u instanceof OrderableUnit)) {
+                        continue;
+                    }
+                    if (!this.isBuilderUnit(u)) {
+                        continue;
+                    }
+                    java.util.ArrayList<AbstractUnitAction> actions = null;
+                    try {
+                        actions = u.getAvailableActions();
+                    } catch (Throwable ignored) {
+                    }
+                    if (actions == null) {
+                        continue;
+                    }
+                    for (int ai = 0; ai < actions.size(); ai++) {
+                        AbstractUnitAction a = actions.get(ai);
+                        if (a == null) {
+                            continue;
+                        }
+                        UnitType t = null;
+                        try {
+                            t = a.getAttachedUnitType();
+                            UnitType consider = a.getAiConsiderSameAsBuildingUnitType();
+                            if (consider != null) {
+                                t = consider;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        if (t == null || !t.isBuildingUnit()) {
+                            continue;
+                        }
+                        try {
+                            if (a.isNotAvailable(u) || !a.b((OrderableUnit) u)) {
+                                continue;
+                            }
+                        } catch (Throwable ignored) {
+                            continue;
+                        }
+                        if (!list.contains(t)) {
+                            list.add(t);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            this.rwxBuilderList = list;
+        }
+        return this.rwxBuilderList;
+    }
+
+    /**
+     * RWX 2026-12-20：**本队工厂此刻能否对这个单位下建造令**——与
+     * {@code BaseZone.findFactoryForUnitType(unitType, true, false)} 完全同口径：
+     * <ol>
+     *   <li>本队、存活、{@code isEligibleUnitForRandomSelection}（建造者本体/不可指挥单位不算工厂）；</li>
+     *   <li>{@code FactoryQueueInterface} 且 {@code OrderableUnit}，队列长度 {@code dx().size <= 1}；</li>
+     *   <li>{@code getUnitAction(unitType) != null}（buildUnit 就是用它取动作：FactoryQueueManager.b
+     *       → PopupQueueAction.getUnitType() == unitType）；</li>
+     *   <li>{@code !isNotAvailable && b(factory) && !isAiDisabled && canAfford(factory, false)}。</li>
+     * </ol>
+     * 抽取阶段和下单阶段必须用同一个判据——否则抽到的单位 buildUnit 会失败（no-action / not-avail /
+     * no-afford / 队列满），抽签就是「乱抽」。
+     */
+    public boolean rwxFactoryCanBuildNow(BaseUnit f, UnitType unitType) {
+        if (f == null || unitType == null) {
+            return false;
+        }
+        if (f.isDead || !f.isAlive() || f.team != this) {
+            return false;
+        }
+        if (!(f instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface)
+                || !(f instanceof OrderableUnit)) {
+            return false;
+        }
+        if (!this.isEligibleUnitForRandomSelection(f)) {
+            return false;
+        }
+        try {
+            com.corrodinggames.rts.gameFramework.utility.FastArrayList q =
+                    ((com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface) f).dx();
+            if (q != null && q.size > 1) {
+                return false; // 队列上限 1（在产 1 个 + 最多再排 1 个），与 BaseZone.rwxFactoryCanAccept 同口径
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        AbstractUnitAction act;
+        try {
+            act = f.getUnitAction(unitType);
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (act == null) {
+            return false;
+        }
+        try {
+            if (act.isNotAvailable(f)) {
+                return false;
+            }
+            if (!act.b(f)) {
+                return false; // 模组 isVisible / isActive 条件门
+            }
+            if (act.isAiDisabled(f)) {
+                return false;
+            }
+            if (!act.canAfford(f, false)) {
+                return false; // 资源 / 自定义资源 / 单动作限制
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * RWX 2026-12-20：**此刻是否真有一个本队工厂能造这个单位**（抽取阶段的过滤判据）。
+     *
+     * <p>判据 = {@link #rwxFactoryCanBuildNow}（与 buildUnit 同口径），不再是「队列 <= 1 的工厂
+     * 的 action 表里出现过这个单位」的近似判据。按 tick 缓存：每 tick 缓存一次本队合格工厂列表，
+     * 每个 unitType 的判定结果（能/不能）也按 tick 记忆，避免抽取两遍循环重复扫描。
+     */
+    private long rwxAvailTick = -1L;
+    private java.util.ArrayList<BaseUnit> rwxAvailFactories = new java.util.ArrayList<BaseUnit>();
+    private java.util.HashSet<UnitType> rwxAvailCache = new java.util.HashSet<UnitType>();
+    private java.util.HashSet<UnitType> rwxUnavailCache = new java.util.HashSet<UnitType>();
+
+    /**
+     * RWX 2026-12-20：**本玩家的下单校对状态**（{@link AiOrderAdjudicator} 的台账与统计）——
+     * 挂在玩家自己身上，范围限定在本玩家：只记本玩家本 tick 下过的订单，不跨玩家共享。
+     */
+    public final AiOrderAdjudicator.State rwxOrderState = new AiOrderAdjudicator.State();
+
+    // RWX 2026-12-20：队列计入已统一移到 io.github.rwx.ai.AiQueueAccounting（GameLogic 每 600 tick 遍历所有玩家）。
+
+    public boolean rwxOwnFactoryAvailableNow(UnitType unitType) {
+        if (unitType == null) {
+            return false;
+        }
+        GameEngine ge = GameEngine.getInstance();
+        long now = ge == null ? 0L : ge.currentTick;
+        if (this.rwxAvailTick != now) {
+            this.rwxAvailTick = now;
+            this.rwxAvailCache.clear();
+            this.rwxUnavailCache.clear();
+            this.rwxAvailFactories.clear();
+            try {
+                BaseUnit[] arr = this.rwxTeamUnits();
+                int n = Math.min(this.rwxSnapSize, arr == null ? 0 : arr.length);
+                for (int i = 0; i < n; i++) {
+                    BaseUnit u = arr[i];
+                    if (u == null || u.isDead || !u.isAlive()) {
+                        continue;
+                    }
+                    if (!(u instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface)
+                            || !(u instanceof OrderableUnit)) {
+                        continue;
+                    }
+                    if (!this.isEligibleUnitForRandomSelection(u)) {
+                        continue;
+                    }
+                    this.rwxAvailFactories.add(u);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (this.rwxAvailCache.contains(unitType)) {
+            return true;
+        }
+        if (this.rwxUnavailCache.contains(unitType)) {
+            return false;
+        }
+        boolean ok = false;
+        try {
+            for (int i = 0; i < this.rwxAvailFactories.size(); i++) {
+                if (this.rwxFactoryCanBuildNow(this.rwxAvailFactories.get(i), unitType)) {
+                    ok = true;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (ok) {
+            this.rwxAvailCache.add(unitType);
+        } else {
+            this.rwxUnavailCache.add(unitType);
+        }
+        return ok;
+    }
+
+    /**
+     * RWX 2026-12-20：某单位「最近一次被成功下达建造令」的 tick（用于冷却衰减）。
+     * 不允许给忙工厂排队后（只有空闲工厂接令），便宜单位会反复占用空闲时隙；
+     * 这里记下上次建造 tick，让 {@code UnitBuildStrategy} 在冷却窗口内降低它的抽取权重，
+     * 把产能让给其它单位（尤其是高价值单位）。
+     */
+    private final java.util.HashMap<UnitType, Long> rwxLastBuiltTick = new java.util.HashMap<UnitType, Long>();
+
+    public void rwxNoteUnitBuilt(UnitType unitType, long tick) {
+        if (unitType == null) {
+            return;
+        }
+        try {
+            this.rwxLastBuiltTick.put(unitType, Long.valueOf(tick));
+            // 队列刚变了（某工厂多排了 1 个）→ 让「此刻能造」缓存失效，同 tick 下一轮抽签按新队列重算
+            this.rwxAvailTick = -1L;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 距上次建造该单位过了多少 tick；从未建造返回 Long.MAX_VALUE。 */
+    public long rwxTicksSinceBuilt(UnitType unitType) {
+        if (unitType == null) {
+            return Long.MAX_VALUE;
+        }
+        Long last = this.rwxLastBuiltTick.get(unitType);
+        if (last == null) {
+            return Long.MAX_VALUE;
+        }
+        GameEngine ge = GameEngine.getInstance();
+        long now = ge == null ? 0L : ge.currentTick;
+        return Math.max(0L, now - last.longValue());
+    }
+
+    /**
+     * RWX 2026-12-19：本队工厂队列里「已经在产/排队」的某个单位数量。
+     * 队列来自 {@code FactoryQueueInterface.dx()}（FactoryQueueManager.c），
+     * 每个 Projectile.unitType 是它产出的单位。
+     * 用途：给 {@code UnitBuildStrategy} 做反堵——队列里同一个单位堆得越多，抽取权重越低。
+     * 20 tick 缓存（一次扫描统计所有单位）。
+     */
+    private long rwxQueuedCountTick = -1L;
+    private java.util.HashMap<UnitType, Integer> rwxQueuedCounts = new java.util.HashMap<UnitType, Integer>();
+
+    public int rwxFactoryQueuedUnitCount(UnitType unitType) {
+        if (unitType == null) {
+            return 0;
+        }
+        GameEngine rwxGe = GameEngine.getInstance();
+        long rwxNow = rwxGe == null ? 0L : rwxGe.currentTick;
+        if (this.rwxQueuedCountTick < 0L || rwxNow - this.rwxQueuedCountTick >= 20L || rwxNow < this.rwxQueuedCountTick) {
+            this.rwxQueuedCountTick = rwxNow;
+            java.util.HashMap<UnitType, Integer> counts = new java.util.HashMap<UnitType, Integer>();
+            try {
+                // RWX 2026-12-20：范围限定在本玩家——只扫本玩家自己的单位快照（rwxTeamUnits）。
+                BaseUnit[] all = this.rwxTeamUnits();
+                int size = Math.min(this.rwxSnapSize, all == null ? 0 : all.length);
+                for (int i = 0; i < size; i++) {
+                    BaseUnit u = all[i];
+                    if (u == null || u.isDead || !u.isAlive() || u.team != this) {
+                        continue;
+                    }
+                    if (!(u instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface)) {
+                        continue;
+                    }
+                    com.corrodinggames.rts.gameFramework.utility.FastArrayList q =
+                            ((com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface) u).dx();
+                    if (q == null || q.size <= 0) {
+                        continue;
+                    }
+                    Object[] arr = q.a();
+                    if (arr == null) {
+                        continue;
+                    }
+                    for (int qi = 0; qi < q.size && qi < arr.length; qi++) {
+                        Object o = arr[qi];
+                        if (!(o instanceof com.corrodinggames.rts.game.units.buildings.Projectile)) {
+                            continue;
+                        }
+                        UnitType pt = ((com.corrodinggames.rts.game.units.buildings.Projectile) o).unitType;
+                        if (pt != null) {
+                            Integer c = counts.get(pt);
+                            counts.put(pt, Integer.valueOf(c == null ? 1 : c.intValue() + 1));
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            this.rwxQueuedCounts = counts;
+        }
+        Integer c = this.rwxQueuedCounts.get(unitType);
+        return c == null ? 0 : c.intValue();
+    }
+
     /* JADX INFO: renamed from: av */
     private void initializeController() {
         GameEngine gameEngine = GameEngine.getInstance();
@@ -845,6 +1364,55 @@ public final class AIController extends PlayerTeam {
         Iterator it = this.debugMessages.iterator();
         while (it.hasNext()) {
             ((UnitBuildStrategy) it.next()).rebuildUnitMix();
+        }
+    }
+
+    /**
+     * RWX 2026-12-20：**周期性重建单位池**——单位池现在来自「本队工厂可产」（rebuildUnitMix 遍历工厂池），
+     * 而工厂是逐步建/升级的（rebuildUnitMix 原来只在开局跑一次）。每 60 tick 检查一次工厂池 hash，
+     * 变化才重建各 UnitBuildStrategy 的 unitPriorities。
+     */
+    private long rwxPoolRebuildTick = -1L;
+    private int rwxPoolRebuildHash = 0;
+
+    public void rwxRebuildUnitPoolsIfNeeded() {
+        GameEngine ge = GameEngine.getInstance();
+        long now = ge == null ? 0L : ge.currentTick;
+        if (this.rwxPoolRebuildTick >= 0L && now - this.rwxPoolRebuildTick < 60L && now >= this.rwxPoolRebuildTick) {
+            return;
+        }
+        this.rwxPoolRebuildTick = now;
+        java.util.ArrayList<UnitType> pool;
+        int hash = 0;
+        try {
+            pool = this.rwxFactoryBuildableUnits();
+            hash = pool.size();
+            for (int i = 0; i < pool.size(); i++) {
+                UnitType t = pool.get(i);
+                hash = 31 * hash + (t == null ? 0 : t.hashCode());
+            }
+            // 建筑池也要纳入 hash——建造者能造的建筑变化时同样要重建各策略池
+            java.util.ArrayList<UnitType> bldPool = this.rwxBuilderBuildableUnits();
+            if (bldPool != null) {
+                hash = 31 * hash + bldPool.size();
+                for (int i = 0; i < bldPool.size(); i++) {
+                    UnitType t = bldPool.get(i);
+                    hash = 31 * hash + (t == null ? 0 : t.hashCode());
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (hash == this.rwxPoolRebuildHash) {
+            return;
+        }
+        this.rwxPoolRebuildHash = hash;
+        try {
+            Iterator it = this.debugMessages.iterator();
+            while (it.hasNext()) {
+                ((UnitBuildStrategy) it.next()).rebuildUnitMix();
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1083,12 +1651,21 @@ public final class AIController extends PlayerTeam {
      * 也不编进战斗组、不接攻击/攻击移动命令。含海军建造者（不能像
      * {@code rwxIsBuilderCapable} 那样排除 WATER，否则海军工程船会被当成战斗单位）。
      */
+    /** 是不是建造者类型（useAsBuilder=true → UnitType.m()）。 */
+    public static boolean isBuilderType(UnitType type) {
+        try {
+            return type != null && type.m();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public boolean isBuilderUnit(BaseUnit baseUnit) {
         if (!(baseUnit instanceof OrderableUnit)) {
             return false;
         }
         UnitType t = baseUnit.r();
-        if (t == null || !t.m()) {
+        if (!isBuilderType(t)) {
             return false;
         }
         if (t instanceof CustomUnitConfig && ((CustomUnitConfig) t).disableUse) {
@@ -1799,8 +2376,9 @@ public final class AIController extends PlayerTeam {
                 // 旧实现直接取动作表第一项，于是 7 个 AI 全选「选择专精迷你 → 迷你基地A」，
                 // 用户看到的就是「AI 只会选一个阵营」。这里用 teamId + mapSeed 做确定性散列：
                 // 同一张图、同一队伍永远同一选择，联机不会分叉，但不同 AI 会分散到各阵营。
-                ArrayList<AbstractUnitAction> rwxFactionActions = new ArrayList<AbstractUnitAction>();
-                ArrayList<UnitType> rwxFactionTargets = new ArrayList<UnitType>();
+                ArrayList<AbstractUnitAction> rwxFactionActions = RWX_LIST_POOL.borrow();
+                ArrayList<UnitType> rwxFactionTargets = RWX_LIST_POOL.borrow();
+                try {
                 boolean rwxAnyBlocked = false;
                 for (AbstractUnitAction action : actions) {
                     if (!(action instanceof CustomAction)) {
@@ -1827,7 +2405,7 @@ public final class AIController extends PlayerTeam {
                     } catch (RuntimeException ignored) {
                         continue;
                     }
-                    if (!rwxVisible || !rwxAfford) {
+                    if (!rwxVisible || !rwxAfford || action.isNotAvailable(baseUnit)) {
                         rwxAnyBlocked = true;
                         continue;
                     }
@@ -1873,6 +2451,10 @@ public final class AIController extends PlayerTeam {
                                 + " pool=" + rwxFactionActions.size() + " pick=" + rwxPick);
                     }
                     return;
+                }
+                } finally {
+                    RWX_LIST_POOL.release(rwxFactionActions);
+                    RWX_LIST_POOL.release(rwxFactionTargets);
                 }
             }
         }
@@ -1983,6 +2565,7 @@ public final class AIController extends PlayerTeam {
             }
             if (action == null || action.isAiDisabled(ou)
                     || action.getActionType() == ActionType.targetGround
+                    || action.isNotAvailable(ou)
                     || !action.b(ou) || !action.canAfford(u, false)) {
                 continue;
             }
@@ -1997,31 +2580,34 @@ public final class AIController extends PlayerTeam {
         if (action == null) {
             return 0.0f;
         }
-        double cost = 0.0d;
-        UnitPrice[] prices = new UnitPrice[]{action.getPrice(), action.getAdditionalCost()};
-        for (UnitPrice price : prices) {
-            if (price == null) {
-                continue;
-            }
-            cost += Math.max(0.0d, price.b);
-            if (price.k != null && price.k.b != null) {
-                Object[] entries = price.k.b.a();
-                int size = Math.min(price.k.b.size, entries == null ? 0 : entries.length);
-                for (int i = 0; i < size; i++) {
-                    Object entry = entries[i];
-                    if (entry instanceof com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) {
-                        com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry res =
-                                (com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) entry;
-                        // 与 AiEconomy 用同一套权重：模组标了 valueInStats 的稀缺资源更贵
-                        cost += Math.max(0.0d, res.b) * AiEconomy.resourceWeight(res.a);
-                    }
-                }
-            }
-        }
+        // RWX：不再为两项造价 new UnitPrice[2]（JFR 采样热点之一），直接分别累加。
+        double cost = rwxPriceScore(action.getPrice()) + rwxPriceScore(action.getAdditionalCost());
         if (cost > 1000000.0d) {
             cost = 1000000.0d;
         }
         return (float) cost;
+    }
+
+    /** 单项造价的加权折算（credits + 自定义资源 × 稀缺权重）。 */
+    private static double rwxPriceScore(UnitPrice price) {
+        if (price == null) {
+            return 0.0d;
+        }
+        double cost = Math.max(0.0d, price.b);
+        if (price.k != null && price.k.b != null) {
+            Object[] entries = price.k.b.a();
+            int size = Math.min(price.k.b.size, entries == null ? 0 : entries.length);
+            for (int i = 0; i < size; i++) {
+                Object entry = entries[i];
+                if (entry instanceof com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) {
+                    com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry res =
+                            (com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry) entry;
+                    // 与 AiEconomy 用同一套权重：模组标了 valueInStats 的稀缺资源更贵
+                    cost += Math.max(0.0d, res.b) * AiEconomy.resourceWeight(res.a);
+                }
+            }
+        }
+        return cost;
     }
 
     /* JADX INFO: renamed from: l */
@@ -2093,8 +2679,9 @@ public final class AIController extends PlayerTeam {
 
     /* JADX INFO: renamed from: ap */
     public ArrayList getReusableList() {
-        tempUnitList.clear();
-        return tempUnitList;
+        ArrayList list = tempUnitList.get();
+        list.clear();
+        return list;
     }
 
     /* JADX INFO: renamed from: d */
@@ -2118,6 +2705,8 @@ public final class AIController extends PlayerTeam {
         boolean z;
         BaseUnit randomIdleUnit;
         GameEngine gameEngine = GameEngine.getInstance();
+        // RWX 2026-12-20：工厂池变化时重建单位池（单位池来自工厂可产，不再遍历注册表）
+        this.rwxRebuildUnitPoolsIfNeeded();
         this.buildPreferenceCache.clearBuildingCaches();
         Iterator it = this.aiBehaviors.iterator();
         while (it.hasNext()) {
@@ -2222,7 +2811,7 @@ public final class AIController extends PlayerTeam {
                 }
             }
             if (i4 < 3 && (randomIdleUnit = getRandomIdleUnit()) != null) {
-                PointF pointF = new PointF();
+                PointF pointF = this.rwxScratchPoint;
                 pointF.x = randomIdleUnit.posX;
                 pointF.y = randomIdleUnit.posY;
                 if (pointF != null && findZoneContainingPoint(pointF.x, pointF.y) == null && assignTaskToUnitType(pointF)) {
@@ -2302,11 +2891,31 @@ public final class AIController extends PlayerTeam {
                             ArrayList<AbstractUnitAction> arrayListN = orderableUnit4.getAvailableActions();
                             ArrayList reusableList = getReusableList();
                             for (AbstractUnitAction abstractUnitAction : arrayListN) {
-                                if (abstractUnitAction.isAiHighPriority(orderableUnit4)) {
+                                // RWX 2026-12-20：模组里 ai_isDisabled:true 的动作（如 ACGN 的步兵排/重武器排）
+                                // 不能再被高优先级循环选中——否则 AI 无视禁用反复往队列里塞，队列被塞爆。
+                                // RWX 2026-12-21：被条件锁定的动作（[action_*] isLocked/isLockedAlt/isLockedAlt2，
+                                // UI 显示 Locked）同样不能进候选，否则随机元素可能抽中锁定动作白白消耗本轮机会。
+                                if (abstractUnitAction.isAiHighPriority(orderableUnit4)
+                                        && !abstractUnitAction.isAiDisabled(orderableUnit4)
+                                        && !abstractUnitAction.isNotAvailable(orderableUnit4)) {
                                     reusableList.add(abstractUnitAction);
                                 }
                             }
-                            if (reusableList.size() > 0) {
+                            // RWX 2026-12-20：队列已有内容时不再重复下高优先级动作。
+                            // 旧实现每轮（updateCoreLogic）对每栋建筑都发一条命令，不看队列——
+                            // 实测 ACGN总部T3 单厂队列 534 项、全队排队 10 万单位，单位数被顶到 1406
+                            // （上限 1000）后，船厂 canBuild_*（QueueUnitAction 属于高优先级）全被
+                            // 单位上限静默拒收 → 升级后的船厂不造单位。现在只在队列空闲时发一条。
+                            boolean rwxQueueBusy = false;
+                            try {
+                                if (orderableUnit4 instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface) {
+                                    com.corrodinggames.rts.gameFramework.utility.FastArrayList rwxQ =
+                                            ((com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface) orderableUnit4).dx();
+                                    rwxQueueBusy = rwxQ != null && rwxQ.size > 0;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            if (reusableList.size() > 0 && !rwxQueueBusy) {
                                 issueUnitAction(orderableUnit4, (AbstractUnitAction) AIUnitActionUtils.getRandomElement(reusableList));
                             }
                         }
@@ -2369,6 +2978,10 @@ public final class AIController extends PlayerTeam {
                             if (!abstractUnitActionA.b(orderableUnit5)) {
                                 z4 = true;
                             }
+                            // RWX 2026-12-21：锁定动作不升级（UI 显示 Locked 的升级选项 AI 也不点）
+                            if (abstractUnitActionA.isNotAvailable(orderableUnit5)) {
+                                z4 = true;
+                            }
                             if (!abstractUnitActionA.canAfford((BaseUnit) orderableUnit5, false)) {
                                 z4 = true;
                             }
@@ -2405,7 +3018,8 @@ public final class AIController extends PlayerTeam {
     /* JADX INFO: renamed from: a */
     public boolean issueUnitAction(OrderableUnit orderableUnit, AbstractUnitAction abstractUnitAction) {
         GameEngine gameEngine = GameEngine.getInstance();
-        if (abstractUnitAction.b(orderableUnit) && abstractUnitAction.canAfford((BaseUnit) orderableUnit, false)) {
+        // RWX 2026-12-21：锁定动作（isNotAvailable）不得由 AI 点进队列
+        if (!abstractUnitAction.isNotAvailable(orderableUnit) && abstractUnitAction.b(orderableUnit) && abstractUnitAction.canAfford((BaseUnit) orderableUnit, false)) {
             Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this);
             commandNewCommandForTeam.addUnitToCommand(orderableUnit);
             commandNewCommandForTeam.setActionId(abstractUnitAction.getQueueId());
@@ -2417,7 +3031,8 @@ public final class AIController extends PlayerTeam {
     /* JADX INFO: renamed from: a */
     public boolean pathCheck(OrderableUnit orderableUnit, AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit) {
         GameEngine gameEngine = GameEngine.getInstance();
-        if (abstractUnitAction.b(orderableUnit) && abstractUnitAction.canAfford((BaseUnit) orderableUnit, false)) {
+        // RWX 2026-12-21：锁定动作不得由 AI 点进队列
+        if (!abstractUnitAction.isNotAvailable(orderableUnit) && abstractUnitAction.b(orderableUnit) && abstractUnitAction.canAfford((BaseUnit) orderableUnit, false)) {
             Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this);
             commandNewCommandForTeam.addUnitToCommand(orderableUnit);
             commandNewCommandForTeam.setActionTarget(abstractUnitAction.getQueueId(), pointF, baseUnit);
@@ -2629,7 +3244,7 @@ public final class AIController extends PlayerTeam {
                     if (orderableUnit2.hasNoCurrentWaypoint()) {
                     }
                 } else if (orderableUnit2.hasNoCurrentWaypoint() && (baseZoneFindNearestZoneForUnit = findNearestZoneForUnit(orderableUnit2)) != null) {
-                    PointF pointFW = baseZoneFindNearestZoneForUnit.getRandomPointInside();
+                    PointF pointFW = baseZoneFindNearestZoneForUnit.getRandomPointInside(this.rwxScratchPoint);
                     Command commandNewCommandForTeam = gameEngine.commandController.newCommandForTeam(this);
                     commandNewCommandForTeam.addUnitToCommand(orderableUnit2);
                     commandNewCommandForTeam.setMoveTarget(pointFW.x, pointFW.y);

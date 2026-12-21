@@ -49,10 +49,16 @@ public final class TeamUnitStats {
     public AnimationTagList p = new AnimationTagList();
     public AnimationTagList q = new AnimationTagList();
 
+    // RWX：本队建筑结构版本。全局 BaseUnit.rwxBuildingVersion 会因任何敌方建筑增删而
+    // 让所有 AI 基地的布局缓存同时失效（混战期 aiLoc 峰值 58ms）。本队版本只在本队
+    // 建筑变化时递增，让敌方混战不再打断我方布局缓存。
+    public int rwxBuildingVersion;
+
     /* JADX WARN: Multi-variable type inference failed */
     public void a(BaseUnit baseUnit) {
         if (baseUnit.bI()) {
             BaseUnit.rwxBuildingVersion++;
+            this.rwxBuildingVersion++;
         }
         this.totalUnitCount++;
         if (baseUnit.buildProgress < 1.0f) {
@@ -110,6 +116,7 @@ public final class TeamUnitStats {
     public void b(BaseUnit baseUnit) {
         if (baseUnit.bI()) {
             BaseUnit.rwxBuildingVersion++;
+            this.rwxBuildingVersion++;
         }
         this.totalUnitCount--;
         if (baseUnit.buildProgress < 1.0f) {

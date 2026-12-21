@@ -429,7 +429,71 @@ public class MapLayer {
         }
     }
 
+    /**
+     * RWX：地图层解码规格——只保留 DOM 里的纯字符串/尺寸，工作线程不碰 DOM，
+     * 避免 Xerces 的 DOM 在多线程读时出现未定义行为。
+     */
+    public static final class LayerDecodeSpec {
+        final int widthTiles;
+        final int heightTiles;
+        final String dataText;
+        final String encoding;
+        final String compression;
+
+        LayerDecodeSpec(int widthTiles, int heightTiles, String dataText, String encoding, String compression) {
+            this.widthTiles = widthTiles;
+            this.heightTiles = heightTiles;
+            this.dataText = dataText;
+            this.encoding = encoding;
+            this.compression = compression;
+        }
+    }
+
+    public static LayerDecodeSpec readDecodeSpec(Element element) throws MapLoadException {
+        int w = Short.parseShort(element.getAttribute("width"));
+        int h = Short.parseShort(element.getAttribute("height"));
+        Element data = (Element) element.getElementsByTagName("data").item(0);
+        if (data == null) {
+            throw new MapLoadException("Map is missing <data> element");
+        }
+        return new LayerDecodeSpec(w, h, data.getFirstChild().getNodeValue(),
+                data.getAttribute("encoding"), data.getAttribute("compression"));
+    }
+
+    /** RWX：纯 CPU 的 base64 + gzip/zlib 解压 + gid 展开，可在工作线程调用。 */
+    public static int[] decodeGids(LayerDecodeSpec spec) throws MapLoadException {
+        InputStream inputStream = null;
+        BufferedInputStream bufferedInputStream = null;
+        try {
+            inputStream = decodeCompressedBase64Stream(spec.dataText, spec.encoding, spec.compression);
+            bufferedInputStream = new BufferedInputStream(inputStream);
+            byte[] tileData = readTileData(bufferedInputStream, spec.widthTiles, spec.heightTiles);
+            int[] gids = new int[spec.widthTiles * spec.heightTiles];
+            for (int p = 0; p < gids.length; p++) {
+                int off = p * 4;
+                gids[p] = (tileData[off] & 255)
+                        | ((tileData[off + 1] & 255) << 8)
+                        | ((tileData[off + 2] & 255) << 16)
+                        | ((tileData[off + 3] & 255) << 24);
+            }
+            return gids;
+        } catch (IOException e) {
+            throw new MapLoadException("Unable to decompress base64 block", e);
+        } finally {
+            try {
+                if (bufferedInputStream != null) bufferedInputStream.close();
+                if (inputStream != null) inputStream.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
     public MapLayer(TileMap tileMap, Element element) throws MapLoadException {
+        this(tileMap, element, decodeGids(readDecodeSpec(element)));
+    }
+
+    /** RWX：用已解码好的 gid 建层，解码可并行、建 tile 仍串行（TileMap.uniqueTiles 等共享状态）。 */
+    public MapLayer(TileMap tileMap, Element element, int[] decodedGids) throws MapLoadException {
         NodeList elementsByTagName;
         this.tileMap = tileMap;
         initNameAndFlags(element.getAttribute("name"));
@@ -443,42 +507,33 @@ public class MapLayer {
                 this.properties.setProperty(element3.getAttribute("name"), element3.getAttribute("value"));
             }
         }
-        Element element4 = (Element) element.getElementsByTagName("data").item(0);
-        if (element4 == null) {
-            throw new MapLoadException("Map is missing <data> element");
-        }
-        try {
-            InputStream inputStreamDecodeCompressedBase64Stream = decodeCompressedBase64Stream(element4.getFirstChild().getNodeValue(), element4.getAttribute("encoding"), element4.getAttribute("compression"));
-            BufferedInputStream bufferedInputStream = new BufferedInputStream(inputStreamDecodeCompressedBase64Stream);
-            parseTileDataStream(bufferedInputStream);
-            if (bufferedInputStream != null) {
-                bufferedInputStream.close();
-            }
-            if (inputStreamDecodeCompressedBase64Stream != null) {
-                inputStreamDecodeCompressedBase64Stream.close();
-            }
-        } catch (IOException e) {
-            throw new MapLoadException("Unable to decompress base64 block", e);
-        }
+        buildTilesFromGids(decodedGids);
     }
 
-    /* JADX INFO: renamed from: a */
-
     void parseTileDataStream(InputStream inputStream) throws IOException, MapLoadException {
+        byte[] tileData = readTileData(inputStream, this.widthTiles, this.heightTiles);
+        int[] gids = new int[tileData.length / 4];
+        for (int p = 0; p < gids.length; p++) {
+            int off = p * 4;
+            gids[p] = (tileData[off] & 255) | ((tileData[off + 1] & 255) << 8)
+                    | ((tileData[off + 2] & 255) << 16) | ((tileData[off + 3] & 255) << 24);
+        }
+        buildTilesFromGids(gids);
+    }
+
+    void buildTilesFromGids(int[] gids) throws MapLoadException {
+        if (gids == null || gids.length != this.widthTiles * this.heightTiles) {
+            throw new MapLoadException("Decoded tile data size mismatch");
+        }
         TileMap b2 = this.tileMap;
         MapTile g2 = null;
         int n2 = -1;
         boolean bl = this.isTerrainLayer;
         HashMap<Integer, MapTile> hashMap = new HashMap<Integer, MapTile>();
-        byte[] tileData = readTileData(inputStream);
         int dataOffset = 0;
-        for (short s2 = 0; s2 < this.heightTiles; s2 = (short) ((short) (s2 + 1))) {
-            for (short s3 = 0; s3 < this.widthTiles; s3 = (short) ((short) (s3 + 1))) {
-                int n3 = (tileData[dataOffset] & 255)
-                        | ((tileData[dataOffset + 1] & 255) << 8)
-                        | ((tileData[dataOffset + 2] & 255) << 16)
-                        | ((tileData[dataOffset + 3] & 255) << 24);
-                dataOffset += 4;
+        for (int s2 = 0; s2 < this.heightTiles; s2++) {
+            for (int s3 = 0; s3 < this.widthTiles; s3++) {
+                int n3 = gids[dataOffset++];
                 boolean bl2 = (n3 & Integer.MIN_VALUE) != 0;
                 boolean bl3 = (n3 & 0x40000000) != 0;
                 boolean bl4 = (n3 & 0x20000000) != 0;
@@ -500,7 +555,7 @@ public class MapLayer {
                 }
                 Tileset j2 = b2.findTilesetByGlobalTileId(n3);
                 if (j2 != null) {
-                    g2 = MapTile.createTile(b2, this, j2, n3 - j2.firstGid, s3, s2, bl);
+                    g2 = MapTile.createTile(b2, this, j2, n3 - j2.firstGid, (short) s3, (short) s2, bl);
                     if (g2 != null) {
                         this.setTileAt(s3, s2, g2, true);
                         hashMap.put(n3, g2);
@@ -513,8 +568,8 @@ public class MapLayer {
         }
     }
 
-    private byte[] readTileData(InputStream inputStream) throws IOException {
-        byte[] tileData = new byte[this.widthTiles * this.heightTiles * 4];
+    private static byte[] readTileData(InputStream inputStream, int widthTiles, int heightTiles) throws IOException {
+        byte[] tileData = new byte[widthTiles * heightTiles * 4];
         int bytesRead = 0;
         while (bytesRead < tileData.length) {
             int count = inputStream.read(tileData, bytesRead, tileData.length - bytesRead);

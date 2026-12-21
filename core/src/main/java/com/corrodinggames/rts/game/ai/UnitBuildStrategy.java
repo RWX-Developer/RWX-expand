@@ -45,8 +45,44 @@ public abstract class UnitBuildStrategy {
     private float[] rwxWeightCache = new float[0];
     private long rwxWeightTick = -1L;
     private int rwxWeightSize = -1;
+    // RWX：价格等价也按 tick 缓存。getRandomUnitTypeWithPrice 两遍循环各调一次
+    // rwxCreditEquivalent（内部 type.d(1) + 遍历全部自定义资源），而 12 连发 +
+    // 每次 addRandomUnitTypesForBuild 抽 2~4 个兵种会重复几十上百次。
+    // 价格只取决于 (兵种, queue=1)，同 tick 结果一致，缓存不改变任何抽取结果。
+    private int[] rwxCreditCache = new int[0];
 
     /* JADX INFO: renamed from: a */
+    /** RWX：海军池候选必须「本队某工厂能产」（-Drwx.navalProducible=false 关）。 */
+    private static final boolean RWX_NAVAL_PRODUCIBLE = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_AI_NAVAL_PRODUCIBLE", "rwx.navalProducible", true);
+
+    /** RWX：同一单位在工厂队列里最多排几个（防低价值单位堵死产能；0 = 不限制）。 */
+    private static final int RWX_MAX_QUEUED_UNIT = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_MAX_QUEUED_UNIT", "rwx.maxQueuedUnit", 0, 0, 50);
+    /** RWX：队列衰减强度——权重 × 1/(1 + q * decoy)。0 = 不衰减。 */
+    private static final float RWX_QUEUE_DECAY = (float) io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_QUEUE_DECAY_PCT", "rwx.queueDecayPct", 25, 0, 300) / 100.0f;
+
+    /** RWX：建造冷却——某单位刚被成功建造过（< 该 tick 数）时，抽取权重 ÷ RWX_BUILD_COOLDOWN_DIV。 */
+    private static final int RWX_BUILD_COOLDOWN_TICKS = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_BUILD_COOLDOWN_TICKS", "rwx.buildCooldownTicks", 300, 0, 5000);
+    private static final float RWX_BUILD_COOLDOWN_DIV = (float) io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_AI_BUILD_COOLDOWN_DIV", "rwx.buildCooldownDiv", 4, 1, 50);
+
+    /** RWX：冷却衰减系数（1 = 无冷却；>1 = 该单位刚造过，权重被除）。 */
+    private float rwxCooldownDiv(boolean rwxPool, UnitType type) {
+        if (!rwxPool || RWX_BUILD_COOLDOWN_TICKS <= 0 || RWX_BUILD_COOLDOWN_DIV <= 1.0f) {
+            return 1.0f;
+        }
+        try {
+            if (this.aiController.rwxTicksSinceBuilt(type) < RWX_BUILD_COOLDOWN_TICKS) {
+                return RWX_BUILD_COOLDOWN_DIV;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 1.0f;
+    }
+
     public abstract boolean canBuildUnit(UnitType unitType);
 
     public UnitBuildStrategy(AIController aIController, String str) {
@@ -81,8 +117,33 @@ public abstract class UnitBuildStrategy {
     public void rebuildUnitMix() {
         this.unitPriorities = new ArrayList();
         float f = 0.0f;
-        for (UnitType unitType : UnitTypeEnum.ae) {
-            if (canBuildUnit(unitType)) {
+        // RWX 2026-12-20：**单位池不再遍历注册表（UnitTypeEnum.ae）**，直接遍历「本队工厂可产」
+        // （AIController.rwxFactoryBuildableUnits —— 工厂 getAvailableActions() 的产出单位）。
+        // 原版工厂产原版单位、模组工厂产模组单位，由工厂自身 action 表决定；有相应工厂才进池。
+        // canBuildUnit 仍用于「策略池分类」（land/hover/air/water/builder/extractor…）。
+        // RWX 2026-12-20 追加：**建筑类策略池（buildingUnits/buildingFactories/extractorUnits…）**
+        // 候选来自「本队建造者能造的建筑」（rwxBuilderBuildableUnits），与工厂池（单位）并列，
+        // 由各 strategy 的 canBuildUnit 自己筛（建筑类 canBuildUnit 检查 isBuildingUnit()）。
+        java.util.ArrayList<UnitType> rwxPool = new java.util.ArrayList<UnitType>();
+        try {
+            rwxPool.addAll(this.aiController.rwxFactoryBuildableUnits());
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.util.ArrayList<UnitType> rwxBld = this.aiController.rwxBuilderBuildableUnits();
+            if (rwxBld != null) {
+                for (int bi = 0; bi < rwxBld.size(); bi++) {
+                    UnitType bt = rwxBld.get(bi);
+                    if (bt != null && !rwxPool.contains(bt)) {
+                        rwxPool.add(bt);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        for (int ri = 0; ri < rwxPool.size(); ri++) {
+            UnitType unitType = rwxPool.get(ri);
+            if (unitType != null && canBuildUnit(unitType)) {
                 float unitPriority = getUnitPriority(unitType);
                 f += unitPriority;
                 this.unitPriorities.add(new UnitBuildPriority(this, unitType, unitPriority));
@@ -90,9 +151,6 @@ public abstract class UnitBuildStrategy {
         }
         this.shuffledUnits = new ArrayList(this.unitPriorities);
         this.rwxWeightTick = -1L;
-        if (this.unitPriorities.size() == 0) {
-            GameEngine.log("AI: rebuildUnitMix: no units in unitMix:" + this.strategyName);
-        }
     }
 
     /* JADX INFO: renamed from: c */
@@ -126,7 +184,8 @@ public abstract class UnitBuildStrategy {
     /* JADX INFO: renamed from: a */
     public UnitType getRandomUnitTypeWithPrice(UnitMovementType unitMovementType, int i) {
         if (this.unitPriorities.size() == 0) {
-            GameEngine.log("AI: getRandomUnitType: no units in unitMix:" + this.strategyName);
+            // RWX 2026-12-20：池空是**正常**的——单位池来自工厂可产（有对应工厂才有该池的单位）；
+            // 没有空军工厂 → attackingUnitsAir 池空。不再打 log 刷屏。
             return null;
         }
         int rwxN = this.unitPriorities.size();
@@ -138,20 +197,54 @@ public abstract class UnitBuildStrategy {
             this.rwxWeightCache = rwxWeights;
             this.rwxWeightTick = -1L;
         }
+        int[] rwxCredits = this.rwxCreditCache;
+        if (rwxCredits.length < rwxN) {
+            rwxCredits = new int[rwxN + 4];
+            this.rwxCreditCache = rwxCredits;
+        }
         if (this.rwxWeightTick != rwxTick || this.rwxWeightSize != rwxN) {
             for (int k = 0; k < rwxN; k++) {
-                rwxWeights[k] = rwxWeight((UnitBuildPriority) this.unitPriorities.get(k));
+                UnitBuildPriority rwxP = (UnitBuildPriority) this.unitPriorities.get(k);
+                // unitPriorities 本身已只含「本队工厂可产」（rebuildUnitMix 遍历工厂池），
+                // 这里不再需要「非工厂可产 → 权重 0」的二次过滤。
+                rwxWeights[k] = rwxWeight(rwxP);
+                rwxCredits[k] = AiEconomy.rwxCreditEquivalent(rwxP.unitType, 1);
             }
             this.rwxWeightTick = rwxTick;
             this.rwxWeightSize = rwxN;
         }
+        // RWX 2026-12-19：**单位池只由自己已有的工厂提供**（RwxFactoryBuildableUnits，
+        // 严格 u.team == this：**友军不算**）。候选 = unitPriorities ∩ 本队工厂可产。
+        // 参考 unit-counter-mod：可生产单位来自工厂 getAvailableActions() 的
+        // CustomAction → SpawnUnitAction.spawnQueue。
+        // 采集者池（extractorUnitBuildStrategy）保持原行为（它另有 hasBuilderFor 校验）。
+        // 过滤后 0 候选 → 返回 null（没有工厂能造就不抽，不再回退到全表）。
+        boolean rwxPool = RWX_NAVAL_PRODUCIBLE
+                && this != this.aiController.extractorUnitBuildStrategy;
+        // RWX 2026-12-19：防低价值单位堵死产能——同一单位在工厂队列里已有 q 个时：
+        //   权重 × 1/(1+q)；q >= RWX_MAX_QUEUED_UNIT 直接跳过（不再抽它）。
+        // 实测：长枪级/出发级 权重 2.5 被抽 900+ 次，把 船坞 队列塞满，高价值单位挤不进。
+        // RWX 2026-12-20：取消「给忙工厂排队」后，空闲工厂时隙更宝贵 → 加**冷却衰减**：
+        // 某单位刚被成功建造过（< RWX_BUILD_COOLDOWN_TICKS），抽取权重 ÷ RWX_BUILD_COOLDOWN_DIV，
+        // 让出时隙给别的单位（尤其高价值）。
+        // RWX 2026-12-20：**排除 isBuilder（useAsBuilder=true，unitType.m()）**——建造者不计入战斗/单位决策池
+        // （它们是「建造工具」，不是被造的单位；由 buildBuilding 的 builder 逻辑使用）。
+        // 实测：建造者曾被时间加权推高到 3.525 → 后期抽签疯狂抽到建造者「只出建造者」。
         float f = 0.0f;
         int i2 = 0;
         for (int k = 0; k < rwxN; k++) {
             UnitBuildPriority unitBuildPriority = (UnitBuildPriority) this.unitPriorities.get(k);
+            if (rwxPool && AIController.isBuilderType(unitBuildPriority.unitType)) {
+                continue;
+            }
             if (matchesMovementType(unitBuildPriority.unitType, unitMovementType)
-                    && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority.unitType, 1) <= i)) {
-                f += rwxWeights[k];
+                    && (i == -1 || rwxCredits[k] <= i)
+                    && (!rwxPool || this.aiController.rwxOwnFactoryAvailableNow(unitBuildPriority.unitType))) {
+                int q = rwxPool ? this.aiController.rwxFactoryQueuedUnitCount(unitBuildPriority.unitType) : 0;
+                if (rwxPool && RWX_MAX_QUEUED_UNIT > 0 && q >= RWX_MAX_QUEUED_UNIT) {
+                    continue;
+                }
+                f += rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, unitBuildPriority.unitType));
                 i2++;
             }
         }
@@ -162,13 +255,25 @@ public abstract class UnitBuildStrategy {
         float f2 = 0.0f;
         for (int k = 0; k < rwxN; k++) {
             UnitBuildPriority unitBuildPriority2 = (UnitBuildPriority) this.unitPriorities.get(k);
+            if (rwxPool && AIController.isBuilderType(unitBuildPriority2.unitType)) {
+                continue;
+            }
             if (matchesMovementType(unitBuildPriority2.unitType, unitMovementType)
-                    && (i == -1 || AiEconomy.rwxCreditEquivalent(unitBuildPriority2.unitType, 1) <= i)) {
-                f2 += rwxWeights[k];
+                    && (i == -1 || rwxCredits[k] <= i)
+                    && (!rwxPool || this.aiController.rwxOwnFactoryAvailableNow(unitBuildPriority2.unitType))) {
+                int q = rwxPool ? this.aiController.rwxFactoryQueuedUnitCount(unitBuildPriority2.unitType) : 0;
+                if (rwxPool && RWX_MAX_QUEUED_UNIT > 0 && q >= RWX_MAX_QUEUED_UNIT) {
+                    continue;
+                }
+                f2 += rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, unitBuildPriority2.unitType));
                 if (f2 > fRandomFloatInRange) {
                     return unitBuildPriority2.unitType;
                 }
             }
+        }
+        // 走到这里说明浮点误差/边界——返回 null（不能随便返回 get(size-1)，那可能不是空闲工厂能产的）
+        if (rwxPool) {
+            return null;
         }
         GameEngine.log("Did not find getRandomUnit, this should only happen very rarely, name:" + this.strategyName + " unitMix.size:" + this.unitPriorities.size() + " minPrice:" + i + " movementType:" + unitMovementType + " totalUnits:" + i2);
         return ((UnitBuildPriority) this.unitPriorities.get(this.unitPriorities.size() - 1)).unitType;

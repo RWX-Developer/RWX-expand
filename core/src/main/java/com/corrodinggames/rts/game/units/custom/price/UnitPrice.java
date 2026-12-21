@@ -340,6 +340,9 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
         if (this.g != 0) {
             baseUnit.unitFlags |= this.g;
         }
+        if (this.h != 0 || this.g != 0) {
+            baseUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_TAG);
+        }
     }
 
     public int c(int i) {
@@ -378,6 +381,9 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
     public void a(BaseUnit baseUnit) {
         baseUnit.team.credits -= (double) this.b;
         baseUnit.currentEnergy -= this.c;
+        if (this.d != 0.0f) {
+            baseUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_HP);
+        }
         baseUnit.currentHealth -= this.d;
         baseUnit.shield -= this.e;
         baseUnit.ammo -= this.f;

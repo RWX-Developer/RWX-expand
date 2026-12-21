@@ -142,6 +142,23 @@ object DesktopMain : KoinComponent {
         )
     }
 
+    /** RWX：每次启动记录启动次数（preferences 的 rwxLaunchCount），写入 logs/rwx-launch.log。 */
+    private fun recordDesktopLaunch() {
+        val preferenceStorage = get<PreferenceStorage>()
+        val prefs = preferenceStorage.preference(PREFERENCE_NAME)
+        val count = prefs.getInt("rwxLaunchCount", 0) + 1
+        prefs.putInt("rwxLaunchCount", count)
+        preferenceStorage.flush()
+        val version = runCatching { get<AppMetadata>().versionName }.getOrNull() ?: "?"
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.ROOT).format(java.util.Date())
+        io.github.rwx.log.RwxLog.write(
+            io.github.rwx.log.RwxLog.LAUNCH,
+            "RWX_LAUNCH count=$count process=main platform=desktop time=$time version=$version" +
+                " os=${System.getProperty("os.name", "?")}/${System.getProperty("os.arch", "?")}",
+        )
+        logger.info { "Desktop launch #$count" }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         makeProcessDpiAware()
@@ -169,6 +186,7 @@ object DesktopMain : KoinComponent {
         InputController.b = DesktopInputHandler()
         ensureDesktopOpenAlMusicFactory()
         GlobalContext.startKoin { modules(coreModule, desktopModule, module { single { options } }) }
+        recordDesktopLaunch()
         pixelScaleNotice?.let { logger.info { it } }
         val storedBackendId =
             get<PreferenceStorage>().preference(PREFERENCE_NAME).getString("desktopRenderBackend", "slick")

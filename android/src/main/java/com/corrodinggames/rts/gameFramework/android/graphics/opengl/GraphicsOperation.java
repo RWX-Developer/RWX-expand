@@ -126,7 +126,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.clipRect(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), ((Float) objArr[3]).floatValue(), (Region.Op) objArr[4]);
+                canvas.clipRect(canvasDrawCommand.c, canvasDrawCommand.d, canvasDrawCommand.e, canvasDrawCommand.f, (Region.Op) objArr[0]);
             }
         };
         final String str4 = "clipRect_float_float_float_float";
@@ -134,7 +134,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.clipRect(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), ((Float) objArr[3]).floatValue());
+                canvas.clipRect(canvasDrawCommand.c, canvasDrawCommand.d, canvasDrawCommand.e, canvasDrawCommand.f);
             }
         };
         final String str5 = "clipRect_int_int_int_int";
@@ -142,7 +142,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.clipRect(((Integer) objArr[0]).intValue(), ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), ((Integer) objArr[3]).intValue());
+                canvas.clipRect(canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.r, canvasDrawCommand.s);
             }
         };
         final String str6 = "clipRect_Rect_Op";
@@ -187,15 +187,16 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawARGB(((Integer) objArr[0]).intValue(), ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), ((Integer) objArr[3]).intValue());
+                canvas.drawARGB(canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.r, canvasDrawCommand.s);
             }
         };
         final String str12 = "drawArc_RectF_float_float_boolean_Paint";
         l = new GraphicsOperation(str12) { // from class: com.corrodinggames.rts.gameFramework.m.ct
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
+                // RWX：boolean 从原始字段读，去掉拆箱；绘制命令 b 数组保持 6 槽兼容其它操作
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawArc((RectF) objArr[0], ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), ((Boolean) objArr[3]).booleanValue(), (Paint) objArr[4]);
+                canvas.drawArc((RectF) objArr[0], canvasDrawCommand.c, canvasDrawCommand.d, canvasDrawCommand.rwxBool, (Paint) objArr[2]);
             }
         };
         final String str13 = "drawBitmap_Bitmap_float_float_Paint";
@@ -235,7 +236,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawCircle(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), (Paint) objArr[3]);
+                canvas.drawCircle(canvasDrawCommand.c, canvasDrawCommand.d, canvasDrawCommand.e, (Paint) objArr[0]);
             }
         };
         final String str18 = "drawColor_int_Mode";
@@ -243,14 +244,14 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawColor(((Integer) objArr[0]).intValue(), (PorterDuff.Mode) objArr[1]);
+                canvas.drawColor(canvasDrawCommand.p, (PorterDuff.Mode) objArr[0]);
             }
         };
         final String str19 = "drawColor_int";
         s = new GraphicsOperation(str19) { // from class: com.corrodinggames.rts.gameFramework.m.da
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
-                canvas.drawColor(((Integer) canvasDrawCommand.b[0]).intValue());
+                canvas.drawColor(canvasDrawCommand.p);
             }
         };
         final String str20 = "drawLine_float_float_float_float_Paint";
@@ -265,7 +266,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawLines((float[]) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), (Paint) objArr[3]);
+                canvas.drawLines((float[]) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, (Paint) objArr[1]);
             }
         };
         final String str22 = "drawLines_floatarray_Paint";
@@ -327,7 +328,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawPoint(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue(), (Paint) objArr[2]);
+                canvas.drawPoint(canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[0]);
             }
         };
         final String str30 = "drawPoints_floatarray_int_int_Paint";
@@ -335,7 +336,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawPoints((float[]) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), (Paint) objArr[3]);
+                canvas.drawPoints((float[]) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, (Paint) objArr[1]);
             }
         };
         final String str31 = "drawPoints_floatarray_Paint";
@@ -351,7 +352,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawPosText((char[]) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), (float[]) objArr[3], (Paint) objArr[4]);
+                canvas.drawPosText((char[]) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, (float[]) objArr[1], (Paint) objArr[2]);
             }
         };
         final String str33 = "drawPosText_String_floatarray_Paint";
@@ -367,7 +368,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawRGB(((Integer) objArr[0]).intValue(), ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue());
+                canvas.drawRGB(canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.r);
             }
         };
         final String str35 = "drawRect_float_float_float_float_Paint";
@@ -375,7 +376,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawRect(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), ((Float) objArr[3]).floatValue(), (Paint) objArr[4]);
+                canvas.drawRect(canvasDrawCommand.c, canvasDrawCommand.d, canvasDrawCommand.e, canvasDrawCommand.f, (Paint) objArr[0]);
             }
         };
         final String str36 = "drawRect_Rect_Paint";
@@ -399,7 +400,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawRoundRect((RectF) objArr[0], ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), (Paint) objArr[3]);
+                canvas.drawRoundRect((RectF) objArr[0], canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[1]);
             }
         };
         final String str39 = "drawText_chararray_int_int_float_float_Paint";
@@ -407,7 +408,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawText((char[]) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), ((Float) objArr[3]).floatValue(), ((Float) objArr[4]).floatValue(), (Paint) objArr[5]);
+                canvas.drawText((char[]) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[1]);
             }
         };
         final String str40 = "drawText_CharSequence_int_int_float_float_Paint";
@@ -415,7 +416,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawText((CharSequence) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), ((Float) objArr[3]).floatValue(), ((Float) objArr[4]).floatValue(), (Paint) objArr[5]);
+                canvas.drawText((CharSequence) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[1]);
             }
         };
         final String str41 = "drawText_String_float_float_Paint";
@@ -423,7 +424,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawText((String) objArr[0], ((Float) objArr[1]).floatValue(), ((Float) objArr[2]).floatValue(), (Paint) objArr[3]);
+                canvas.drawText((String) objArr[0], canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[1]);
             }
         };
         final String str42 = "drawText_String_int_int_float_float_Paint";
@@ -431,7 +432,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawText((String) objArr[0], ((Integer) objArr[1]).intValue(), ((Integer) objArr[2]).intValue(), ((Float) objArr[3]).floatValue(), ((Float) objArr[4]).floatValue(), (Paint) objArr[5]);
+                canvas.drawText((String) objArr[0], canvasDrawCommand.p, canvasDrawCommand.q, canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[1]);
             }
         };
         final String str43 = "drawTextOnPath_String_Path_float_float_Paint";
@@ -439,7 +440,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.drawTextOnPath((String) objArr[0], (Path) objArr[1], ((Float) objArr[2]).floatValue(), ((Float) objArr[3]).floatValue(), (Paint) objArr[4]);
+                canvas.drawTextOnPath((String) objArr[0], (Path) objArr[1], canvasDrawCommand.c, canvasDrawCommand.d, (Paint) objArr[2]);
             }
         };
         final String str44 = "restore";
@@ -453,7 +454,7 @@ public abstract class GraphicsOperation {
         S = new GraphicsOperation(str45) { // from class: com.corrodinggames.rts.gameFramework.m.ed
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
-                canvas.restoreToCount(((Integer) canvasDrawCommand.b[0]).intValue());
+                canvas.restoreToCount(canvasDrawCommand.p);
             }
         };
         final String str46 = "rotate_float";
@@ -535,7 +536,7 @@ public abstract class GraphicsOperation {
         ad = new GraphicsOperation(str56) { // from class: com.corrodinggames.rts.gameFramework.m.ep
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
-                canvas.setDensity(((Integer) canvasDrawCommand.b[0]).intValue());
+                canvas.setDensity(canvasDrawCommand.p);
             }
         };
         final String str57 = "setDrawFilter_DrawFilter";
@@ -557,7 +558,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.skew(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue());
+                canvas.skew(canvasDrawCommand.c, canvasDrawCommand.d);
             }
         };
         final String str60 = "translate_float_float";
@@ -565,7 +566,7 @@ public abstract class GraphicsOperation {
             @Override // com.corrodinggames.rts.gameFramework.android.graphics.opengl.GraphicsOperation
             public final void a(Canvas canvas, CanvasDrawCommand canvasDrawCommand) {
                 Object[] objArr = canvasDrawCommand.b;
-                canvas.translate(((Float) objArr[0]).floatValue(), ((Float) objArr[1]).floatValue());
+                canvas.translate(canvasDrawCommand.c, canvasDrawCommand.d);
             }
         };
         final String str61 = "runDrawTimeCallback_DrawTimeCallback";

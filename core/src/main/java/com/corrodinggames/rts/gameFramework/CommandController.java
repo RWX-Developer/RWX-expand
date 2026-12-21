@@ -10,6 +10,20 @@ import java.util.Iterator;
 /* JADX INFO: renamed from: com.corrodinggames.rts.gameFramework.c */
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/gameFramework/c.class */
 public class CommandController {
+    // RWX：AI 并行决策时，工作线程创建的命令先进各自线程缓冲，主线程按 team 顺序合并进 pendingCommands，
+    // 避免并发写 ArrayList 和命令顺序漂移。
+    private static final ThreadLocal<ArrayList<Command>> rwxWorkerCommands = new ThreadLocal<ArrayList<Command>>();
+
+    public static void beginWorkerCommands() {
+        rwxWorkerCommands.set(new ArrayList<Command>());
+    }
+
+    public static ArrayList<Command> endWorkerCommands() {
+        ArrayList<Command> list = rwxWorkerCommands.get();
+        rwxWorkerCommands.remove();
+        return list;
+    }
+
     // RWX：累计被跳过的空 AI 命令数，供诊断读取
     public static long rwxEmptyAiCommands = 0L;
     // RWX：与 Command.java 同语义的拒令开关（RWX_AI_GUARD=0 关）
@@ -24,6 +38,10 @@ public class CommandController {
     public void cancelPendingCommand(Command command) {
         if (command == null) {
             return;
+        }
+        ArrayList<Command> worker = rwxWorkerCommands.get();
+        if (worker != null) {
+            worker.remove(command);
         }
         this.pendingCommands.remove(command);
         this.queuedCommands.remove(command);
@@ -94,7 +112,13 @@ public class CommandController {
             GameEngine.log("Tracing source");
             command.debugStackTrace = GameEngine.getStackTrace(new Exception("Test"));
         }
-        if (!gameEngine.networkEngine.networkGameActive) {
+        ArrayList<Command> worker = rwxWorkerCommands.get();
+        if (worker != null) {
+            if (!command.prepareAndValidateCommand()) {
+                GameEngine.logColored("Command failed prepareAndCheckOnServer()");
+            }
+            worker.add(command);
+        } else if (!gameEngine.networkEngine.networkGameActive) {
             if (!command.prepareAndValidateCommand()) {
                 GameEngine.logColored("Command failed prepareAndCheckOnServer()");
             }

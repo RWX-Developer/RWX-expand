@@ -447,14 +447,20 @@ public class GameViewOpenGL extends GLSurfaceViewShared implements InputContext,
                 io.github.rwx.probe.RwxFullProbe.addDeferredCommands(i);
                 for (int i2 = 0; i2 < i; i2++) {
                     GLDrawCommand gLDrawCommand = gLDrawCommandArr[i2];
+                    // RWX comment 非文本指令前先提交挂起的文本批次
+                    if (!gLDrawCommand.f753a.rwxIsText()) {
+                        openGLRenderer.rwxFlushText();
+                    }
                     gLDrawCommand.f753a.a(gLDrawCommand.g.f773a, gLDrawCommand);
                 }
+                openGLRenderer.rwxFlushText();
                 this.canvasProxy.a();
                 OpenGLGraphicsRenderer openGLGraphicsRenderer3 = this.canvasDirectGL;
                 OpenGLRenderer openGLRenderer2 = openGLGraphicsRenderer3.b;
                 if (OpenGLGraphicsRenderer.f) {
                     openGLRenderer2.a("GL - #tex: " + OpenGLRenderer.G + " tex size:" + LogicNumberFuntion.d(OpenGLRenderer.H), 70.0f, 90.0f, openGLRenderer2.F);
                 }
+                openGLRenderer2.rwxFlushText();
                 openGLGraphicsRenderer3.b.b((C0009fo) null);
                 openGLRenderer2.g();
                 openGLRenderer2.b((C0009fo) null);

@@ -17,6 +17,7 @@ import com.corrodinggames.rts.game.units.custom.logic.CustomAction;
 import com.corrodinggames.rts.game.units.custom.logic.CustomActionDef;
 import com.corrodinggames.rts.game.units.custom.logic.LogicAction;
 import com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean;
+import com.corrodinggames.rts.game.units.custom.logicBooleans.RwxTriggerDeps;
 import com.corrodinggames.rts.game.units.custom.logicBooleans.VariableScope;
 import com.corrodinggames.rts.game.units.custom.price.UnitPrice;
 import com.corrodinggames.rts.game.units.land.BuilderUnit;
@@ -1523,7 +1524,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (customProjectileTemplate.lightColor != -1) {
             boolean z = false;
             Effect effect = projectile.aP;
-            if (effect != null && effect.parentObject == projectile && effect.isLight && effect != null) {
+            if (effect != null && effect.parentObject == projectile && effect.isLight) {
                 if (effect.lifeTimer < 150.0f) {
                     effect.lifeTimer = 200.0f;
                 }
@@ -1662,6 +1663,18 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             this.isDead = true;
         }
         return projectileA;
+    }
+
+    /** RWX：抛射物回收进对象池前清掉本单位的缓存引用，避免复用时被误判为仍存活。 */
+    public void rwxClearCachedProjectile(Projectile projectile) {
+        if (this.G == null) {
+            return;
+        }
+        for (int i = 0; i < this.G.length; i++) {
+            if (this.G[i] == projectile) {
+                this.G[i] = null;
+            }
+        }
     }
 
     static Projectile findReusableProjectile(
@@ -2447,10 +2460,12 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         float f2;
         CustomUnitConfig customUnitConfig = this.unitConfig;
         boolean z = this.isDead;
-        if (this.legInstances != null && !z) {
+        GameEngine gameEngine = GameEngine.getInstance();
+        // RWX 视觉 LOD：屏幕投影太小时腿脚细节不可见，跳过整段腿控制器绘制。
+        if (this.legInstances != null && !z
+                && (!OrderableUnit.RWX_UNIT_VISUAL_LOD || this.radius * gameEngine.zoom >= OrderableUnit.RWX_UNIT_VISUAL_LEG_MIN)) {
             CustomUnitLegController.a(this, f, false, false);
         }
-        GameEngine gameEngine = GameEngine.getInstance();
         GraphicsEngine graphicsEngine = gameEngine.renderGraphicsEngine;
         Paint renderPaint = getRenderPaint();
         float maxHealth = getRenderScale();
@@ -2506,7 +2521,8 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         RenderRegistry.drawPreFire(this, gameEngine);
         RenderRegistry.drawPostFire(this, gameEngine);
         GameViewUtils.a((OrderableUnit) this);
-        if (this.legInstances != null && !z && customUnitConfig.drawLegsOverBody) {
+        if (this.legInstances != null && !z && customUnitConfig.drawLegsOverBody
+                && (!OrderableUnit.RWX_UNIT_VISUAL_LOD || this.radius * gameEngine.zoom >= OrderableUnit.RWX_UNIT_VISUAL_LEG_MIN)) {
             CustomUnitLegController.a(this, f, true, false);
         }
         if (canMove() && customUnitConfig.mainNanoTurret != null && !z) {
@@ -2651,17 +2667,18 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     public boolean canAttackUnitType(BaseUnit baseUnit) {
         CustomUnitConfig customUnitConfig = this.unitConfig;
         if (customUnitConfig.hasAttackTagRestrictions) {
-            if (customUnitConfig.canOnlyAttackUnitsWithTags != null && !AnimationTag.a(customUnitConfig.canOnlyAttackUnitsWithTags, baseUnit.getTags())) {
+            AnimationSet tags = baseUnit.getTags();
+            if (customUnitConfig.canOnlyAttackUnitsWithTags != null && !AnimationTag.a(customUnitConfig.canOnlyAttackUnitsWithTags, tags)) {
                 return false;
             }
-            if (customUnitConfig.canOnlyAttackUnitsWithoutTags != null && AnimationTag.a(customUnitConfig.canOnlyAttackUnitsWithoutTags, baseUnit.getTags())) {
+            if (customUnitConfig.canOnlyAttackUnitsWithoutTags != null && AnimationTag.a(customUnitConfig.canOnlyAttackUnitsWithoutTags, tags)) {
                 return false;
             }
             if (customUnitConfig.allFiringTurretsHaveTagRestrictions) {
                 boolean z = false;
                 for (int i = 0; i < customUnitConfig.turrets.length; i++) {
                     TurretConfig turretConfig = customUnitConfig.turrets[i];
-                    if ((turretConfig.canOnlyAttackUnitsWithoutTags == null || !AnimationTag.a(turretConfig.canOnlyAttackUnitsWithoutTags, baseUnit.getTags())) && (turretConfig.canOnlyAttackUnitsWithTags == null || AnimationTag.a(turretConfig.canOnlyAttackUnitsWithTags, baseUnit.getTags()))) {
+                    if ((turretConfig.canOnlyAttackUnitsWithoutTags == null || !AnimationTag.a(turretConfig.canOnlyAttackUnitsWithoutTags, tags)) && (turretConfig.canOnlyAttackUnitsWithTags == null || AnimationTag.a(turretConfig.canOnlyAttackUnitsWithTags, tags))) {
                         z = true;
                         break;
                     }
@@ -3029,6 +3046,11 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             return;
         }
         if (!z) {
+            // RWX 2026-12-21：锁定动作（UI 显示 Locked）不允许入队，提前返回，避免先播放入队音效/特效
+            // 又被队列拒绝。取消（z=true）不受影响。
+            if (abstractUnitAction.isNotAvailable(this)) {
+                return;
+            }
             if (pointF != null && !a(abstractUnitAction, pointF.x, pointF.y)) {
                 return;
             }
@@ -3221,9 +3243,14 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             }
             if (customActionDef.fireTurretAtGroundIndex != null) {
                 PointF pointF2 = pointF;
+                // RWX：循环内复用同一个临时点，不再每发新建（a(x,y) 会覆盖坐标，等价）。
+                PointF rwxTurretPoint = null;
                 for (int i2 = 0; i2 < customActionDef.fireTurretAtGroundCount; i2++) {
                     if (customActionDef.fireTurretAtGroundOffset != null) {
-                        pointF2 = new PointF();
+                        if (rwxTurretPoint == null) {
+                            rwxTurretPoint = new PointF();
+                        }
+                        pointF2 = rwxTurretPoint;
                         if (customActionDef.fireTurretAtGroundTarget != null && (unit = customActionDef.fireTurretAtGroundTarget.readUnit(this)) != null) {
                             pointF2.a(unit.posX, unit.posY);
                         } else {
@@ -3435,7 +3462,25 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (size == 0) {
             return UnitPrice.a;
         }
-        UnitPrice unitPrice = new UnitPrice();
+        // RWX：队列造价改用本单位复用的可变 UnitPrice（原实现每次 new UnitPrice，
+        // 且每次合并又调 UnitPrice.a 再 new 一个；canAfford 在 AI 选动作时会高频读它）。
+        // 返回值只保证在下一次同单位 by() 调用前有效（调用方都是立即读字段）。
+        UnitPrice unitPrice = this.rwxQueuedPrice;
+        if (unitPrice == null) {
+            unitPrice = new UnitPrice();
+            unitPrice.k = new com.corrodinggames.rts.game.units.custom.condition.StoredResources();
+            this.rwxQueuedPrice = unitPrice;
+        }
+        unitPrice.b = 0;
+        unitPrice.c = 0.0f;
+        unitPrice.d = 0.0f;
+        unitPrice.e = 0.0f;
+        unitPrice.f = 0;
+        unitPrice.g = 0;
+        unitPrice.h = 0;
+        unitPrice.i = 0;
+        unitPrice.j = 0;
+        unitPrice.k.b();
         Object[] objArrA = fastArrayListG.a();
         for (int i = 0; i < size; i++) {
             AbstractUnitAction abstractUnitActionValidateActionId = validateActionId(((com.corrodinggames.rts.game.units.buildings.Projectile) objArrA[i]).j);
@@ -3447,18 +3492,30 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 if (customAction.actionDef.addResources != null) {
                     UnitPrice unitPrice2 = customAction.actionDef.addResources;
                     if (!unitPrice2.c()) {
-                        unitPrice = UnitPrice.a(unitPrice, unitPrice2);
+                        rwxAddPrice(unitPrice, unitPrice2);
                     }
                 }
                 if (customAction.actionDef.addResourcesScaledByAIHandicaps != null) {
                     UnitPrice unitPrice3 = customAction.actionDef.addResourcesScaledByAIHandicaps;
                     if (!unitPrice3.c()) {
-                        unitPrice = UnitPrice.a(unitPrice, unitPrice3);
+                        rwxAddPrice(unitPrice, unitPrice3);
                     }
                 }
             }
         }
         return unitPrice;
+    }
+
+    /** 与 {@code UnitPrice.a(UnitPrice,UnitPrice)} 同语义，但原地累加到 out，不分配新对象。 */
+    private static void rwxAddPrice(UnitPrice out, UnitPrice add) {
+        out.b += add.b;
+        out.c += add.c;
+        out.d += add.d;
+        out.e += add.e;
+        out.f += add.f;
+        if (!add.k.c()) {
+            out.k.b(add.k);
+        }
     }
 
     @Override // com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface
@@ -4409,6 +4466,35 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     // 实测（10k MCvsMN 混编 + bench 触发器台架）本项没有可测收益；按老师要求默认启用，-Drwx.trigStride=1 可关。
     static final int RWX_TRIG_STRIDE = io.github.rwx.probe.RwxFlags.getInt(
             "RWX_TRIG_STRIDE", "rwx.trigStride", 2, 1, 16);
+
+    // RWX：触发器事件化（负结果缓存 + 依赖版本）。-Drwx.trigEvent=0 关闭，回到每桶全量求值。
+    static final boolean RWX_TRIG_EVENT = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_TRIG_EVENT", "rwx.trigEvent", true);
+
+    // RWX 同类合并：autoTrigger:true + requireConditional 模式直接求值 requireConditional 并做负结果缓存，
+    // 命中 false 时不再进入动作入口（a()）。依赖资源/内存/标签/命令/血量版本，语义等价。默认开，-Drwx.trigReqCache=0 关闭。
+    static final boolean RWX_TRIG_REQ_CACHE = io.github.rwx.probe.RwxFlags.isOnDefault(
+            "RWX_TRIG_REQ_CACHE", "rwx.trigReqCache", true);
+
+    // RWX 同类合并：同类（同配置）单位冷却到期按 (tick + objectId) % N 错峰分批求值，避免整批单位同帧集中执行。
+    // 默认 N=8（恰好同时对齐 everyFrame/every4/every8 的相位）；-Drwx.trigBatch=1 关闭。
+    static final int RWX_TRIG_BATCH = io.github.rwx.probe.RwxFlags.getInt(
+            "RWX_TRIG_BATCH", "rwx.trigBatch", 8, 1, 16);
+
+    /** 因「上次为 false 且依赖未变」被跳过的条件求值次数（诊断用，RWX_LOD 行输出）。 */
+    public static long rwxTrigSkipped = 0;
+
+    /** 事件化缓存对应的单位配置；换型/换配置时清空缓存。 */
+    CustomUnitConfig rwxTrigCfg;
+    /** RWX：每桶条件依赖的状态位段并集（判断是否需要现场算 CMD 签名 / 是否需要比 HP）。 */
+    private long rwxTrigMaskF;
+    private long rwxTrigMask4;
+    private long rwxTrigMask8;
+    /** 动作执行慢日志计数（限流）。 */
+    private static int rwxTrigActSlowLogs = 0;
+    /** RWX：by() 复用的队列造价对象（避免每次 canAfford 分配 UnitPrice）。 */
+    private UnitPrice rwxQueuedPrice;
+
     static long rwConditionsEvaluated = 0;
     static long rwTriggerFrames = 0;
 
@@ -4455,6 +4541,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (RWX_TRIGGER_STATS) {
             rwTriggerFrames++;
         }
+        // RWX：调用方 z=true 表示「首帧强制求值」（新生成/换型单位 frameAnimationReverse），必须立即求值，
+        // 不能参与同类错峰（否则开局选择阵营等单位首帧不转换会被败北判定误杀）。
+        boolean rwxForceImmediate = z;
         if (this.w != 0.0f) {
             this.w = Utility.moveTowardsZero(this.w, f);
             if (this.w == 0.0f) {
@@ -4463,18 +4552,43 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 return;
             }
         }
+        // RWX 同类合并：带恒真条件的配置，冷却到期后按 (tick + objectId) % N 错峰到各自相位槽再整桶求值。
+        // 同一批同类单位（同帧建造/转换、同冷却）不再挤在同一帧执行全部动作，而是均摊到 N 帧。
+        // 等待期间保持 w=0（不重置冷却），槽位命中时 z=true（等价于冷却刚结束，全桶求值）。
+        if (RWX_TRIG_BATCH > 1 && customUnitConfig.rwxTrigBatchEligible && !rwxForceImmediate) {
+            int rwxBatchPhase = (int) ((((long) GameEngine.getInstance().currentTick) + this.objectId) % RWX_TRIG_BATCH);
+            if (rwxBatchPhase != 0) {
+                io.github.rwx.probe.RwxPerf.trigBatchDeferTick++;
+                return;
+            }
+            z = true;
+        }
+        // RWX 事件化：单位换型/换配置后，条件表与序号全部变了，缓存必须作废（首轮全量重算）。
+        if (this.rwxTrigCfg != customUnitConfig) {
+            this.rwxTrigCfg = customUnitConfig;
+            this.rwxTrigSeenF = -1L;
+            this.rwxTrigSeen4 = -1L;
+            this.rwxTrigSeen8 = -1L;
+            this.rwxTrigSeenHpF = Float.NaN;
+            this.rwxTrigSeenHp4 = Float.NaN;
+            this.rwxTrigSeenHp8 = Float.NaN;
+            this.rwxTrigTrueMask = 0L;
+            this.rwxTrigMaskF = rwxTrigMask(customUnitConfig.autoTriggerConditionsEveryFrame);
+            this.rwxTrigMask4 = rwxTrigMask(customUnitConfig.autoTriggerConditionsEvery4Frames);
+            this.rwxTrigMask8 = rwxTrigMask(customUnitConfig.autoTriggerConditionsEvery8Frames);
+        }
         CustomUnitCondition[] customUnitConditionArr = customUnitConfig.autoTriggerConditionsEveryFrame;
         // RWX：everyFrame 桶按相位分帧（见 RWX_TRIG_STRIDE）。z=1 表示冷却刚结束，保持立即求值。
         if (customUnitConditionArr != null && (RWX_TRIG_STRIDE == 1
                 || ((((int) (((long) GameEngine.getInstance().currentTick) + this.objectId)) % RWX_TRIG_STRIDE) == 0) || z)) {
-            a(f, customUnitConditionArr);
+            rwxTrigBucket(customUnitConditionArr, 0, f, z);
             if (customUnitConfig != this.unitConfig) {
                 return;
             }
         }
         CustomUnitCondition[] customUnitConditionArr2 = customUnitConfig.autoTriggerConditionsEvery4Frames;
         if (customUnitConditionArr2 != null && (((int) (((long) GameEngine.getInstance().currentTick) + this.objectId)) % 4 == 0 || z)) {
-            a(f, customUnitConditionArr2);
+            rwxTrigBucket(customUnitConditionArr2, 1, f, z);
             if (customUnitConfig != this.unitConfig) {
                 return;
             }
@@ -4482,7 +4596,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         CustomUnitCondition[] customUnitConditionArr3 = customUnitConfig.autoTriggerConditionsEvery8Frames;
         if (customUnitConditionArr3 != null) {
             if (((int) (((long) GameEngine.getInstance().currentTick) + this.objectId)) % 8 == 0 || z) {
-                a(f, customUnitConditionArr3);
+                rwxTrigBucket(customUnitConditionArr3, 2, f, z);
                 if (customUnitConfig != this.unitConfig) {
                 }
             }
@@ -4490,6 +4604,272 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         } finally {
             // RWX：自动触发求值总耗时（含动作执行），RWX_PROF=1 时记录
             io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TRIGGERS, rwxTrigT);
+        }
+    }
+
+    /**
+     * RWX 触发器事件化：按依赖版本跳过「上次为 false 且依赖未变」的条件。
+     * 语义与逐条 {@code logicBoolean.read(this)} 等价（详见 {@link RwxTriggerDeps}）：
+     * <ul>
+     *   <li>条件上次为 false 且它依赖的状态（HP / 当前指令签名 / 标签）自本桶上次求值以来没变
+     *       → 结果必然仍为 false，不触发动作，直接跳过；</li>
+     *   <li>上次为 true 的条件仍每轮求值（动作可能可重复触发）；</li>
+     *   <li>冷却刚结束（z=true）或条件不可缓存（含未知叶子/超出 64 位）→ 照旧求值。</li>
+     * </ul>
+     * 跳过只发生在「不执行任何动作」的分支，因此不会改变模拟结果；确定性不变（只看单位自身状态与 tick）。
+     */
+    /** 每桶条件依赖的状态位段并集（用于跳过无用的 CMD 签名计算 / HP 比对）。 */
+    private static long rwxTrigMask(CustomUnitCondition[] arr) {
+        if (arr == null) {
+            return 0L;
+        }
+        long m = 0L;
+        for (int i = 0; i < arr.length; i++) {
+            CustomUnitCondition c = arr[i];
+            if (c == null || c.rwxNever) {
+                continue;
+            }
+            if (c.rwxAlwaysTrue) {
+                // 常真条件：动作门控 requireConditional 可缓存时，把它的依赖并进桶掩码
+                if (c.rwxReqDepMask > 0) {
+                    m |= RwxTriggerDeps.expand(c.rwxReqDepMask);
+                }
+                continue;
+            }
+            if (c.rwxDepMask <= 0) {
+                continue;
+            }
+            m |= RwxTriggerDeps.expand(c.rwxDepMask);
+        }
+        return m;
+    }
+
+    /**
+     * 现场计算触发器状态快照：保留 HP/RES/TAG/MEM 版本通道，并用当前指令现场签名覆盖 CMD 位段（bit24-39）。
+     * 注意不能用 0x00FFFFFF 直接清高位——RES(bit40-47)/MEM(bit48-55) 必须原样保留。
+     */
+    private long rwxTrigComputeState(long raw, long bucketMask) {
+        long st = raw;
+        if ((bucketMask & 0xFFFF000000L) != 0L) {
+            UnitCommand rwxCw = getCurrentWaypoint();
+            long rwxCmdSig = getWaypointCount() & 0x3FL;
+            if (rwxCw != null) {
+                UnitCommandType rwxCt = rwxCw.getCommandType();
+                rwxCmdSig |= ((long) ((rwxCt == null ? 1 : rwxCt.ordinal() + 2) & 0x1FL)) << 6;
+                if (rwxCw.getTargetUnit() != null) {
+                    rwxCmdSig |= 1L << 11;
+                }
+            }
+            st = (st & 0x00FFFFFFL) | ((rwxCmdSig & 0xFFFFL) << 24) | (st & 0x00FFFF0000000000L);
+        }
+        return st;
+    }
+
+    private void rwxTrigActSlowLog(CustomUnitCondition cond, long elNs, GameEngine ge) {
+        if (rwxTrigActSlowLogs >= 80) {
+            return;
+        }
+        rwxTrigActSlowLogs++;
+        String act = cond.action == null ? "-" : cond.action.getActionIdString();
+        io.github.rwx.probe.RwxPerf.out("RWX_TRIG_ACT_SLOW tick=" + (ge == null ? -1 : ge.currentTick)
+                + " ms=" + String.format("%.1f", elNs / 1.0e6d)
+                + " unit=" + this.r().getUnitTypeDescriptionShort()
+                + " action=" + act + " cond=" + cond.conditionName);
+    }
+
+    private void rwxTrigBucket(CustomUnitCondition[] arr, int bucket, float f, boolean z) {
+        if (arr == null) {
+            return;
+        }
+        long rwxEvalT = io.github.rwx.probe.RwxPerf.now();
+        try {
+        CustomUnitConfig cfg = this.unitConfig;
+        GameEngine gameEngine = GameEngine.getInstance();
+        long seen = bucket == 0 ? this.rwxTrigSeenF : bucket == 1 ? this.rwxTrigSeen4 : this.rwxTrigSeen8;
+        float seenHp = bucket == 0 ? this.rwxTrigSeenHpF : bucket == 1 ? this.rwxTrigSeenHp4 : this.rwxTrigSeenHp8;
+        long bucketMask = bucket == 0 ? this.rwxTrigMaskF : bucket == 1 ? this.rwxTrigMask4 : this.rwxTrigMask8;
+        float curHp = this.currentHealth;
+        boolean hpDirty = (bucketMask & 0xFFL) != 0L && (Float.isNaN(seenHp) || seenHp != curHp);
+        long state = rwxTrigComputeState(this.rwxTrigState, bucketMask);
+        // RWX：存下动作执行前的快照用于「已见」；循环内 state/curHp 在动作执行后刷新，供同桶后续条件使用。
+        long seenState = state;
+        float seenHpNow = curHp;
+        long trueMask = this.rwxTrigTrueMask;
+        int evalCount = 0;
+        for (int i = 0; i < arr.length; i++) {
+            CustomUnitCondition cond = arr[i];
+            if (cond == null) {
+                continue;
+            }
+            int idx = cond.rwxIndex;
+            long bit = idx >= 0 ? (1L << idx) : 0L;
+            if (cond.rwxNever) {
+                // 恒假条件不会触发动作，直接跳过（仍清掉上次 true 的位）
+                if (bit != 0L) {
+                    trueMask &= ~bit;
+                }
+                continue;
+            }
+            // RWX 同类合并：常真条件 + 可缓存 requireConditional（autoTrigger:true + requireConditional）。
+            // 直接求值 requireConditional 并做负结果缓存：上次 false 且依赖（资源/内存/标签/命令/血量）未变
+            // → 必然仍为 false，跳过动作入口；命中 true 才执行动作。常真条件仍重置冷却（与原语义一致）。
+            if (RWX_TRIG_EVENT && RWX_TRIG_REQ_CACHE && cond.rwxAlwaysTrue
+                    && cond.rwxReq != null && cond.rwxReqDepMask >= 0 && bit != 0L) {
+                long diff = state ^ seen;
+                boolean reqMust;
+                if ((trueMask & bit) != 0L) {
+                    reqMust = true;
+                } else {
+                    boolean depChanged = (diff & RwxTriggerDeps.expand(cond.rwxReqDepMask)) != 0L;
+                    boolean hpChanged = hpDirty && (cond.rwxReqDepMask & RwxTriggerDeps.MASK_HP) != 0;
+                    reqMust = depChanged || hpChanged || seen == -1L;
+                }
+                boolean reqFired = false;
+                if (reqMust) {
+                    evalCount++;
+                    io.github.rwx.probe.RwxPerf.trigReqEvalTick++;
+                    reqFired = cond.rwxReq.read(this);
+                    if (reqFired) {
+                        trueMask |= bit;
+                    } else {
+                        trueMask &= ~bit;
+                    }
+                } else {
+                    io.github.rwx.probe.RwxPerf.trigReqSkipTick++;
+                    if (z) {
+                        io.github.rwx.probe.RwxPerf.trigZTick++;
+                    }
+                }
+                if (reqFired) {
+                    if (gameEngine.isDebugTempMode && gameEngine.isTriggerDebugMode && this.isSelected) {
+                        String str2 = "autoTrigger fired on: " + getUnitDebugName() + " details: " + cond.rwxReq.getDebugDetails(this);
+                        GameEngine.log(str2);
+                        gameEngine.gameUI.warLogDisplay.logMessage(str2, 2000);
+                    }
+                    ec.x = this.posX;
+                    ec.y = this.posY;
+                    long rwxA0 = io.github.rwx.probe.RwxPerf.now();
+                    a(cond.action, ec, (BaseUnit) null, 0, 0);
+                    long rwxA1 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TRIG_ACT, rwxA0);
+                    io.github.rwx.probe.RwxPerf.trigActTick++;
+                    if (rwxA0 != 0L && rwxA1 != 0L) {
+                        long rwxEl = rwxA1 - rwxA0;
+                        if (rwxEl > 2_000_000L) {
+                            rwxTrigActSlowLog(cond, rwxEl, gameEngine);
+                        }
+                    }
+                    if (cfg == this.unitConfig) {
+                        state = rwxTrigComputeState(this.rwxTrigState, bucketMask);
+                        curHp = this.currentHealth;
+                        hpDirty = (bucketMask & 0xFFL) != 0L && (Float.isNaN(seenHp) || seenHp != curHp);
+                    }
+                }
+                this.w = this.unitConfig.autoTriggerCooldownTime;
+                if (cfg != this.unitConfig) {
+                    this.rwxTrigTrueMask = trueMask;
+                    return;
+                }
+                continue;
+            }
+            long diff = state ^ seen;
+            boolean must;
+            if (!RWX_TRIG_EVENT) {
+                must = true;
+            } else if (cond.rwxAlwaysTrue) {
+                must = true;
+            } else if (bit == 0L || cond.rwxDepMask <= 0) {
+                // 未分类（含未知叶子）、纯常量（depMask==0，如 UnitId/地图尺寸/StaticValue）
+                // 或超出 64 位：不缓存，照旧每轮求值
+                must = true;
+                io.github.rwx.probe.RwxPerf.trigUnkTick++;
+            } else if ((trueMask & bit) != 0L) {
+                // 上次为 true：动作可能可重复触发，照旧求值
+                must = true;
+                io.github.rwx.probe.RwxPerf.trigTrueTick++;
+            } else {
+                boolean rwxDepChanged = (diff & RwxTriggerDeps.expand(cond.rwxDepMask)) != 0L;
+                boolean rwxHpChanged = hpDirty && (cond.rwxDepMask & RwxTriggerDeps.MASK_HP) != 0;
+                must = rwxDepChanged || rwxHpChanged;
+                if (must) {
+                    if (rwxHpChanged && !rwxDepChanged) {
+                        io.github.rwx.probe.RwxPerf.trigHpTick++;
+                    } else {
+                        io.github.rwx.probe.RwxPerf.trigDepTick++;
+                    }
+                }
+            }
+            if (!must) {
+                if (z) {
+                    // RWX：冷却刚结束时曾强制整桶全量求值；事件化下「上次 false 且依赖未变」仍然必然为 false，
+                    // 所以 z 不再强制求值（只记一次省下的求值数，RWX_PROF 的 trigR z 段）。
+                    io.github.rwx.probe.RwxPerf.trigZTick++;
+                }
+                rwxTrigSkipped++;
+                continue;
+            }
+            evalCount++;
+            boolean fired;
+            if (cond.rwxAlwaysTrue) {
+                fired = true;
+            } else {
+                fired = cond.logicBoolean.read(this);
+            }
+            if (fired) {
+                if (gameEngine.isDebugTempMode && gameEngine.isTriggerDebugMode && this.isSelected) {
+                    if (cond.action != null) {
+                        String str = VariableScope.nullOrMissingString + cond.action.getActionIdString();
+                    }
+                    String str2 = "autoTrigger fired on: " + getUnitDebugName() + " details: " + cond.logicBoolean.getDebugDetails(this);
+                    GameEngine.log(str2);
+                    gameEngine.gameUI.warLogDisplay.logMessage(str2, 2000);
+                }
+                ec.x = this.posX;
+                ec.y = this.posY;
+                long rwxA0 = io.github.rwx.probe.RwxPerf.now();
+                a(cond.action, ec, (BaseUnit) null, 0, 0);
+                long rwxA1 = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TRIG_ACT, rwxA0);
+                io.github.rwx.probe.RwxPerf.trigActTick++;
+                if (rwxA0 != 0L && rwxA1 != 0L) {
+                    long rwxEl = rwxA1 - rwxA0;
+                    if (rwxEl > 2_000_000L) {
+                        rwxTrigActSlowLog(cond, rwxEl, gameEngine);
+                    }
+                }
+                this.w = this.unitConfig.autoTriggerCooldownTime;
+                if (bit != 0L) {
+                    trueMask |= bit;
+                }
+                if (cfg != this.unitConfig) {
+                    this.rwxTrigTrueMask = trueMask;
+                    return;
+                }
+                state = rwxTrigComputeState(this.rwxTrigState, bucketMask);
+                curHp = this.currentHealth;
+                hpDirty = (bucketMask & 0xFFL) != 0L && (Float.isNaN(seenHp) || seenHp != curHp);
+            } else if (bit != 0L) {
+                trueMask &= ~bit;
+            }
+        }
+        this.rwxTrigTrueMask = trueMask;
+        // 用动作执行前的快照更新「已见」：动作若改了状态（换型/改血/改命令/改资源/改内存），下轮还能看到差异。
+        if (bucket == 0) {
+            this.rwxTrigSeenF = seenState;
+            this.rwxTrigSeenHpF = seenHpNow;
+        } else if (bucket == 1) {
+            this.rwxTrigSeen4 = seenState;
+            this.rwxTrigSeenHp4 = seenHpNow;
+        } else {
+            this.rwxTrigSeen8 = seenState;
+            this.rwxTrigSeenHp8 = seenHpNow;
+        }
+        if (evalCount > 0) {
+            io.github.rwx.probe.RwxPerf.trigEvalTick += evalCount;
+            if (RWX_TRIGGER_STATS) {
+                rwConditionsEvaluated += evalCount;
+            }
+        }
+        } finally {
+            io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.TRIG_EVAL, rwxEvalT);
         }
     }
 
@@ -4534,6 +4914,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     }
 
     public void a(AnimationSet animationSet, boolean z) {
+        if (this.currentActionHandler != animationSet) {
+            this.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_TAG);
+        }
         if (z) {
             this.currentActionHandler = animationSet;
             return;
@@ -4746,7 +5129,15 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     @Override // com.corrodinggames.rts.game.units.BaseUnit
     public boolean d(BaseUnit baseUnit) {
         CustomUnitConfig customUnitConfig = this.unitConfig;
-        return ((customUnitConfig.deathAnimation != null && !AnimationTag.a(customUnitConfig.deathAnimation, baseUnit.getTags())) || dH() || customUnitConfig.canNotBeDirectlyAttacked) ? false : true;
+        // RWX：先判便宜的布尔开关，避免对 canNotBeDirectlyAttacked 目标仍去遍历标签集合。
+        if (dH() || customUnitConfig.canNotBeDirectlyAttacked) {
+            return false;
+        }
+        AnimationSet deathAnimation = customUnitConfig.deathAnimation;
+        if (deathAnimation != null && !AnimationTag.a(deathAnimation, baseUnit.getTags())) {
+            return false;
+        }
+        return true;
     }
 
     @Override // com.corrodinggames.rts.game.units.BaseUnit

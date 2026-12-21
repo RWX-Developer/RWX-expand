@@ -20,6 +20,9 @@ import java.util.Iterator;
 /* JADX INFO: renamed from: com.corrodinggames.rts.game.a.n */
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/game/a/n.class */
 public class TransporterGroup extends AIUnitGroupBase {
+    /** RWX：复用的随机目标点（getRandomPointInside 只读坐标、不长期保留）。 */
+    private final PointF rwxScratchPoint = new PointF();
+
     /* JADX INFO: renamed from: a */
     boolean unusedFlag1;
     /* JADX INFO: renamed from: b */
@@ -167,7 +170,7 @@ public class TransporterGroup extends AIUnitGroupBase {
                 if (this.repositionTimer == 0.0f) {
                     this.repositionTimer = 4000.0f;
                     if (this.zone != null) {
-                        PointF pointFW = this.zone.getRandomPointInside();
+                        PointF pointFW = this.zone.getRandomPointInside(this.rwxScratchPoint);
                         this.posX = pointFW.x;
                         this.posY = pointFW.y;
                     }
@@ -406,7 +409,7 @@ public class TransporterGroup extends AIUnitGroupBase {
                 this.zone = findBaseZone(false);
             }
             if (this.zone != null) {
-                randomTilePosition = this.zone.getRandomPointInside();
+                randomTilePosition = this.zone.getRandomPointInside(this.rwxScratchPoint);
             }
         }
         if (randomTilePosition == null) {

@@ -62,6 +62,24 @@ public class OpenGLRenderer implements GraphicsRenderer {
     private static final float[] S = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     public static final ResourceManagerInterface m = new OpenGLResourceManager();
     public static boolean J = false;
+    // RWX：文本批处理状态（连续同字体/同色/同字号的 drawText 合并提交，见 a(String,float,float,Paint)）
+    private boolean rwxTextPending;
+    private RenderState rwxTextPendingState;
+    private FontRenderer rwxTextPendingFont;
+    private int rwxTextPendingColor;
+    private float rwxTextPendingSize;
+    private final float[] rwxTextColor = new float[4];
+    private RenderState rwxTextStateCache;
+    private int rwxTextStateCacheKey = -1;
+    /**
+     * RWX：glGetError 诊断开关，默认关闭。
+     *
+     * <p>glGetError 在移动 GPU 驱动上是同步查询，可能触发管线刷新；原实现里
+     * {@link #k()} 在文本绘制/批刷新等热路径上每次都查，文本多时会明显拖慢 GL 线程。
+     * 需要排查 GL 错误时在 rwx-flags.txt 写 {@code RWX_GL_ERROR_CHECK=1}（PC 可用 -Drwx.glErrorCheck=1）。
+     */
+    private static final boolean RWX_CHECK_GL_ERROR =
+            io.github.rwx.probe.RwxFlags.isOn("RWX_GL_ERROR_CHECK", "rwx.glErrorCheck");
     static int K = 0;
     private Map T = new HashMap();
     private Map U = new HashMap();
@@ -134,6 +152,9 @@ public class OpenGLRenderer implements GraphicsRenderer {
     public final void applyBlendMode(int blendMode) {
         if (this.blendMode == blendMode) {
             return;
+        }
+        if (this.rwxTextPending) {
+            rwxFlushText();
         }
         g();
         this.blendMode = blendMode;
@@ -466,6 +487,9 @@ public class OpenGLRenderer implements GraphicsRenderer {
     }
 
     public final void h() {
+        if (this.rwxTextPending) {
+            rwxFlushText();
+        }
         b((C0009fo) null);
         this.A = false;
         this.y = -1;
@@ -650,6 +674,9 @@ public class OpenGLRenderer implements GraphicsRenderer {
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsRenderer
     public final void g() {
+        if (this.rwxTextPending) {
+            rwxFlushText();
+        }
         if (this.n) {
             this.p.b();
             this.n = false;
@@ -893,6 +920,9 @@ public class OpenGLRenderer implements GraphicsRenderer {
     }
 
     public static void k() {
+        if (!RWX_CHECK_GL_ERROR) {
+            return;
+        }
         int iGlGetError = GLES20.glGetError();
         if (iGlGetError != 0) {
             a("GL error: ".concat(String.valueOf(iGlGetError)), new Throwable());
@@ -994,11 +1024,23 @@ public class OpenGLRenderer implements GraphicsRenderer {
         return renderState;
     }
 
+    /** RWX：提交尚未落盘的文本批次（切换绘制状态/非文本指令前调用）。 */
+    public final void rwxFlushText() {
+        if (!this.rwxTextPending) {
+            return;
+        }
+        this.rwxTextPending = false;
+        FontRenderer fontRenderer = this.rwxTextPendingFont;
+        this.rwxTextPendingFont = null;
+        this.rwxTextPendingState = null;
+        fontRenderer.b.a();
+        h();
+    }
+
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsRenderer
     public final void a(String str, float f, float f2, Paint paint) {
-        g();
         Typeface typeface = paint.getTypeface();
-        boolean zIsBold = typeface != null ? typeface.isBold() : false;
+        boolean zIsBold = typeface != null && typeface.isBold();
         int textSize = (int) paint.getTextSize();
         if (textSize > 42) {
             textSize = 42;
@@ -1011,40 +1053,58 @@ public class OpenGLRenderer implements GraphicsRenderer {
         if (this.M == null) {
             this.M = a(24, false, true);
         }
-        RenderState renderStateA = null;
-        for (Object renderStateObject : this.L) {
-            RenderState renderState = (RenderState) renderStateObject;
-            if (renderState.f573a != i || renderState.b != zIsBold) {
-                renderState = renderStateA;
+        int rwxStateKey = (i << 2) | (zIsBold ? 1 : 0) | (zR ? 2 : 0);
+        RenderState renderStateA = this.rwxTextStateCache;
+        if (renderStateA == null || this.rwxTextStateCacheKey != rwxStateKey) {
+            renderStateA = null;
+            for (Object renderStateObject : this.L) {
+                RenderState renderState = (RenderState) renderStateObject;
+                if (renderState.f573a == i && renderState.b == zIsBold) {
+                    renderStateA = renderState;
+                    break;
+                }
             }
-            renderStateA = renderState;
-        }
-        if (renderStateA == null) {
-            renderStateA = a(i, zIsBold, zR);
+            if (renderStateA == null) {
+                renderStateA = a(i, zIsBold, zR);
+            }
+            this.rwxTextStateCache = renderStateA;
+            this.rwxTextStateCacheKey = rwxStateKey;
         }
         if (renderStateA.c == null) {
             a("font.glText==null", (Throwable) null);
             return;
         }
         FontRenderer fontRenderer = renderStateA.c;
-        k();
         int color = paint.getColor();
-        float fAlpha = Color.alpha(color) * 0.003921569f;
         float textSize2 = paint.getTextSize() / renderStateA.f573a;
-        float[] fArr = this.d;
-        GLES20.glUseProgram(fontRenderer.r.f548a);
-        GLES20.glUniform4fv(fontRenderer.s, 1, new float[]{Color.red(color) * 0.003921569f * fAlpha, Color.green(color) * 0.003921569f * fAlpha, Color.blue(color) * 0.003921569f * fAlpha, fAlpha}, 0);
-        GLES20.glActiveTexture(33984);
-        GLES20.glUniform1i(fontRenderer.t, 0);
-        FontRenderer.a();
-        TextRenderer textRenderer = fontRenderer.b;
-        textRenderer.f = 0;
-        textRenderer.d = 0;
-        textRenderer.g = fArr;
-        textRenderer.h = -1;
-        fontRenderer.o = textSize2;
-        fontRenderer.n = textSize2;
-        k();
+        if (this.rwxTextPending && (this.rwxTextPendingState != renderStateA
+                || this.rwxTextPendingColor != color || this.rwxTextPendingSize != textSize2)) {
+            rwxFlushText();
+        }
+        if (!this.rwxTextPending) {
+            // 新批次：先提交可能存在的四边形批次，再切字体程序/设置 uniform（复用 float[4]，不再每条 new）
+            g();
+            this.rwxTextPending = true;
+            this.rwxTextPendingFont = fontRenderer;
+            this.rwxTextPendingState = renderStateA;
+            this.rwxTextPendingColor = color;
+            this.rwxTextPendingSize = textSize2;
+            a(fontRenderer.r.f548a);
+            float fAlpha = Color.alpha(color) * 0.003921569f;
+            this.rwxTextColor[0] = Color.red(color) * 0.003921569f * fAlpha;
+            this.rwxTextColor[1] = Color.green(color) * 0.003921569f * fAlpha;
+            this.rwxTextColor[2] = Color.blue(color) * 0.003921569f * fAlpha;
+            this.rwxTextColor[3] = fAlpha;
+            GLES20.glUniform4fv(fontRenderer.s, 1, this.rwxTextColor, 0);
+            GLES20.glActiveTexture(33984);
+            TextRenderer textRenderer = fontRenderer.b;
+            textRenderer.f = 0;
+            textRenderer.d = 0;
+            textRenderer.g = this.d;
+            textRenderer.h = -1;
+            fontRenderer.o = textSize2;
+            fontRenderer.n = textSize2;
+        }
         if (paint.getTextAlign() == Paint.Align.CENTER) {
             int length = str.length();
             float f3 = 0.0f;
@@ -1058,9 +1118,6 @@ public class OpenGLRenderer implements GraphicsRenderer {
         } else {
             fontRenderer.a(str, f, this.c - f2);
         }
-        k();
-        fontRenderer.b.a();
-        h();
     }
 
     @Override // com.corrodinggames.rts.gameFramework.android.graphics.GraphicsRenderer

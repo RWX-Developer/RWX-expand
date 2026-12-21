@@ -18,6 +18,18 @@ public final class StoredResources {
     public static final StoredResources a = new StoredResources().a();
     public final FastArrayList<StoredResourceEntry> b = new FastArrayList();
     boolean c;
+    /**
+     * RWX：单位私有资源容器的所属单位（BaseUnit.unitCustomEffects 在构造时绑定；队伍/价格/临时容器为 null）。
+     * 资源变化时给所属单位的 RES 版本打点，供 autoTrigger / requireConditional 负结果缓存判断失效。
+     */
+    public BaseUnit rwxOwner;
+
+    private void rwxBump() {
+        BaseUnit o = this.rwxOwner;
+        if (o != null) {
+            o.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_RES);
+        }
+    }
 
     public StoredResources a() {
         this.c = true;
@@ -25,7 +37,10 @@ public final class StoredResources {
     }
 
     public void b() {
-        this.b.clear();
+        if (this.b.size > 0) {
+            this.b.clear();
+            rwxBump();
+        }
     }
 
     public boolean c() {
@@ -85,12 +100,14 @@ public final class StoredResources {
             StoredResourceEntry storedResourceEntry = (StoredResourceEntry) objArrA[i2];
             if (storedResourceEntry.a == resource) {
                 storedResourceEntry.b = d;
+                rwxBump();
                 return;
             }
         }
         StoredResourceEntry storedResourceEntry2 = new StoredResourceEntry(resource);
         storedResourceEntry2.b = d;
         this.b.add(storedResourceEntry2);
+        rwxBump();
     }
 
     public void a(double d) {
@@ -101,6 +118,9 @@ public final class StoredResources {
         Object[] objArrA = this.b.a();
         for (int i2 = 0; i2 < i; i2++) {
             ((StoredResourceEntry) objArrA[i2]).b *= d;
+        }
+        if (i > 0) {
+            rwxBump();
         }
     }
 
@@ -118,12 +138,14 @@ public final class StoredResources {
             StoredResourceEntry storedResourceEntry = (StoredResourceEntry) objArrA[i2];
             if (storedResourceEntry.a == resource) {
                 storedResourceEntry.b += d;
+                rwxBump();
                 return;
             }
         }
         StoredResourceEntry storedResourceEntry2 = new StoredResourceEntry(resource);
         storedResourceEntry2.b = d;
         fastArrayList.add(storedResourceEntry2);
+        rwxBump();
     }
 
     public void c(Resource resource, double d) {
@@ -140,12 +162,14 @@ public final class StoredResources {
             StoredResourceEntry storedResourceEntry = (StoredResourceEntry) objArrA[i2];
             if (storedResourceEntry.a == resource) {
                 storedResourceEntry.b += d;
+                rwxBump();
                 return;
             }
         }
         StoredResourceEntry storedResourceEntry2 = new StoredResourceEntry(resource);
         storedResourceEntry2.b = d;
         fastArrayList.add(storedResourceEntry2);
+        rwxBump();
     }
 
     public void d(Resource resource, double d) {
@@ -487,6 +511,7 @@ public final class StoredResources {
                 this.b.add(new StoredResourceEntry(resourceB, d));
             }
         }
+        rwxBump();
     }
 
     public int d() {
@@ -601,6 +626,7 @@ public final class StoredResources {
         StoredResourceEntry storedResourceEntry = new StoredResourceEntry(resource);
         storedResourceEntry.b = 0.0d;
         fastArrayList.add(storedResourceEntry);
+        rwxBump();
     }
 
     public void e() {

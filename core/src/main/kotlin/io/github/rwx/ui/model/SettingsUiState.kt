@@ -20,6 +20,14 @@ sealed interface SettingsItemState {
         val step: Float,
         val formattedValue: String,
     ) : SettingsItemState
+    data class NumberInput(
+        val key: String,
+        val label: String,
+        val value: Int,
+        val min: Int,
+        val max: Int,
+        val hint: String,
+    ) : SettingsItemState
     data class ColorScheme(val id: ColorSchemeId, val label: String, val selected: Boolean) : SettingsItemState
     data class StorageLocation(val selectedType: Int) : SettingsItemState
     data class RenderBackend(val selectedId: String) : SettingsItemState
@@ -31,6 +39,7 @@ sealed interface SettingsUiAction {
     data class Toggle(val page: SettingsPage, val key: String, val checked: Boolean) : SettingsUiAction
     data class PreviewSlider(val page: SettingsPage, val key: String, val value: Float) : SettingsUiAction
     data class CommitSlider(val page: SettingsPage, val key: String) : SettingsUiAction
+    data class EditNumber(val page: SettingsPage, val key: String, val value: Int) : SettingsUiAction
     data class SelectColorScheme(val id: ColorSchemeId) : SettingsUiAction
     data class BeginKeyCapture(val capture: KeyBindingCapture) : SettingsUiAction
     data class CaptureKey(val requestId: Long, val keyCode: Int, val modifiers: Int) : SettingsUiAction
@@ -51,6 +60,9 @@ fun SettingsPageContent.snapshot(): SettingsPageState = SettingsPageState(
             }
             is SettingsPageItem.Slider -> with(item.slider) {
                 SettingsItemState.Slider(i18nText.key, i18nText(), state.value, min, max, step, formatted(state.value))
+            }
+            is SettingsPageItem.NumberInput -> with(item.input) {
+                SettingsItemState.NumberInput(i18nText.key, i18nText(), state.value, min, max, hint())
             }
             is SettingsPageItem.ColorSchemeSelector -> with(item.item) {
                 SettingsItemState.ColorScheme(id, label, item.selected)
@@ -79,6 +91,13 @@ internal fun SettingsPageContent.applyEdit(action: SettingsUiAction): SettingsAc
     is SettingsUiAction.CommitSlider -> if (action.page == page) {
         items.filterIsInstance<SettingsPageItem.Slider>()
             .firstOrNull { it.slider.i18nText.key == action.key }?.let {
+                SettingsAction.ApplyChanges
+            }
+    } else null
+    is SettingsUiAction.EditNumber -> if (action.page == page) {
+        items.filterIsInstance<SettingsPageItem.NumberInput>()
+            .firstOrNull { it.input.i18nText.key == action.key }?.let {
+                it.input.state.value = it.input.normalize(action.value)
                 SettingsAction.ApplyChanges
             }
     } else null

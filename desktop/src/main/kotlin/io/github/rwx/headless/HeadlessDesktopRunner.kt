@@ -54,9 +54,12 @@ internal object HeadlessDesktopRunner {
                     var steps = 0L
                     val frameNanos = 1_000_000_000L / 60
                     val pace = System.getProperty("bench.pace", "true") != "false"
+                    // RWX：无头测试游戏速度倍率（-Dbench.speed=10 = 十倍速，与游戏内快进 gameSpeed 同口径）
+                    val gameSpeed = System.getProperty("bench.speed", "1").toFloatOrNull()?.takeIf { it > 0f } ?: 1f
                     while (!stopping.get() && !Thread.currentThread().isInterrupted &&
                         (tickLimit == null || steps < tickLimit)) {
                         val startedAt = System.nanoTime()
+                        if (gameSpeed != 1f) session.setGameSpeed(gameSpeed)
                         session.step()
                         session.latestBattleRoomJoinError?.let { error(it) }
                         steps++

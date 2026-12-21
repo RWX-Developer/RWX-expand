@@ -1450,6 +1450,10 @@ public class VariableScope {
             while (it.hasNext()) {
                 ((WriterElement) it.next()).writeToUnit(orderableUnit);
             }
+            if (orderableUnit != null) {
+                // RWX 同类合并：单位内存变量被写入，MEM 版本 +1（供 requireConditional 负结果缓存失效）
+                orderableUnit.rwxTrigBump(BaseUnit.RWX_TRIG_CAT_MEM);
+            }
         }
 
         public static CachedWriter create(String str, WriterFactory writerFactory) throws ConfigParseException {

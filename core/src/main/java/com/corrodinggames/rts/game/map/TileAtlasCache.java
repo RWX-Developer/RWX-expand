@@ -151,7 +151,17 @@ public class TileAtlasCache {
         }
         boolean z = true;
         if (!this.isAlphaAtlas) {
-            z = !hasTransparencyInRect(tileset.tilesetBitmap, tmpRectA);
+            // RWX：按 tile 缓存源纹理 alpha 判定，避免图集重建时反复锁/读 GPU 纹理像素。
+            byte rwxAlphaState = io.github.rwx.probe.RwxFlags.isOnDefault(
+                    "RWX_TILE_ALPHA_CACHE", "rwx.tileAlphaCache", true)
+                    ? tileset.rwxTileAlphaState(i) : 0;
+            if (rwxAlphaState == 1) {
+                z = true;
+            } else if (rwxAlphaState == 2) {
+                z = false;
+            } else {
+                z = !hasTransparencyInRect(tileset.tilesetBitmap, tmpRectA);
+            }
         }
         if (z) {
             int i2 = this.allocatedSlotCount;

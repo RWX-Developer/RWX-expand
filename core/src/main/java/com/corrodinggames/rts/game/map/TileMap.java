@@ -47,6 +47,10 @@ import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.locks.ReentrantLock;
 
 /* JADX INFO: renamed from: com.corrodinggames.rts.game.b.b */
@@ -1019,11 +1023,17 @@ public final class TileMap {
     }
 
     /* JADX INFO: renamed from: a */
+    private static String rwxMs(long fromNs, long toNs) {
+        return String.format(Locale.ROOT, "%.1f", (toNs - fromNs) / 1.0e6d);
+    }
+
     public void loadMapFromStream(InputStream inputStream, boolean z) throws MapLoadException {
         NodeList elementsByTagName;
         this.unitObjects.clear();
         fogTileAtlasCacheFullScale.clearAtlas();
         fogTileAtlasCacheHalfScale.clearAtlas();
+        long rwxLoadStartNs = System.nanoTime();
+        long rwxPhaseNs = rwxLoadStartNs;
         try {
             GameEngine.log("---- Loading map data ----");
             DocumentBuilderFactory documentBuilderFactoryNewInstance = DocumentBuilderFactory.newInstance();
@@ -1036,6 +1046,7 @@ public final class TileMap {
                 }
             });
             Element documentElement = documentBuilderNewDocumentBuilder.parse(inputStream).getDocumentElement();
+            long rwxDomNs = System.nanoTime();
             String attribute = documentElement.getAttribute("orientation");
             if (!attribute.equals("orthogonal")) {
                 throw new MapLoadException("Only orthogonal maps are supported, found: " + attribute);
@@ -1068,6 +1079,7 @@ public final class TileMap {
                     }
                 }
             }
+            long rwxFogNs = System.nanoTime();
             Element element = (Element) documentElement.getElementsByTagName("properties").item(0);
             if (element != null && (elementsByTagName = element.getElementsByTagName("property")) != null) {
                 Properties properties = new Properties();
@@ -1087,16 +1099,63 @@ public final class TileMap {
                 tileset = tileset2;
                 this.tilesets.add(tileset2);
             }
+            long rwxTilesetsNs = System.nanoTime();
+
+            // RWX：层数据 gzip/base64 解码是纯 CPU、各层互不依赖，可在多核设备上并行；
+            // 建 MapTile/uniqueTiles/单位刷怪仍串行（共享 TileMap/GameEngine 状态）。
             NodeList elementsByTagName3 = documentElement.getElementsByTagName("layer");
+            ArrayList<MapLayer.LayerDecodeSpec> rwxSpecs = new ArrayList<MapLayer.LayerDecodeSpec>();
+            ArrayList<Element> rwxLayerElements = new ArrayList<Element>();
+            ArrayList<Integer> rwxLayerIndices = new ArrayList<Integer>();
             for (int i8 = 0; i8 < elementsByTagName3.getLength(); i8++) {
                 Element element3 = (Element) elementsByTagName3.item(i8);
                 String attribute2 = element3.getAttribute("name");
                 if (!"set".equalsIgnoreCase(attribute2) && !"set-disabled".equalsIgnoreCase(attribute2)) {
-                    MapLayer mapLayer = new MapLayer(this, element3);
-                    mapLayer.layerIndex = i8;
-                    this.mapLayers.add(mapLayer);
+                    rwxLayerElements.add(element3);
+                    rwxLayerIndices.add(Integer.valueOf(i8));
+                    rwxSpecs.add(MapLayer.readDecodeSpec(element3));
                 }
             }
+            int[][] rwxGids = new int[rwxSpecs.size()][];
+            int rwxThreads = io.github.rwx.probe.RwxFlags.getInt(
+                    "RWX_MAP_DECODE_THREADS", "rwx.mapDecodeThreads",
+                    io.github.rwx.probe.RwxThreadPolicy.decodeThreads(), 0, 16);
+            if (rwxThreads == 0) {
+                // 小核数机器上线程池/JIT 开销大于 gzip 收益，保持串行。
+                rwxThreads = 1;
+            }
+            if (rwxThreads > 1 && rwxSpecs.size() > 1) {
+                ExecutorService rwxPool = Executors.newFixedThreadPool(Math.min(rwxThreads, rwxSpecs.size()));
+                try {
+                    ArrayList<Future<int[]>> rwxFutures = new ArrayList<Future<int[]>>();
+                    for (MapLayer.LayerDecodeSpec rwxSpec : rwxSpecs) {
+                        rwxFutures.add(rwxPool.submit(() -> MapLayer.decodeGids(rwxSpec)));
+                    }
+                    for (int rwxI = 0; rwxI < rwxFutures.size(); rwxI++) {
+                        rwxGids[rwxI] = rwxFutures.get(rwxI).get();
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new MapLoadException("Interrupted while decoding map layers", e);
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    throw new MapLoadException("Failed to decode map layer in parallel",
+                            cause instanceof Exception ? (Exception) cause : e);
+                } finally {
+                    rwxPool.shutdown();
+                }
+            } else {
+                for (int rwxI = 0; rwxI < rwxSpecs.size(); rwxI++) {
+                    rwxGids[rwxI] = MapLayer.decodeGids(rwxSpecs.get(rwxI));
+                }
+            }
+            long rwxDecodeNs = System.nanoTime();
+            for (int rwxI = 0; rwxI < rwxLayerElements.size(); rwxI++) {
+                MapLayer mapLayer = new MapLayer(this, rwxLayerElements.get(rwxI), rwxGids[rwxI]);
+                mapLayer.layerIndex = rwxLayerIndices.get(rwxI).intValue();
+                this.mapLayers.add(mapLayer);
+            }
+            long rwxBuildNs = System.nanoTime();
             for (MapLayer mapLayer2 : this.mapLayers) {
                 if (mapLayer2.isGroundLayer) {
                     this.groundLayer = mapLayer2;
@@ -1138,6 +1197,7 @@ public final class TileMap {
                 mapObjectLayer.layerIndex = i11;
                 this.objectLayers.add(mapObjectLayer);
             }
+            long rwxObjectsNs = System.nanoTime();
             Tileset.markAllDescriptorsUnused();
             for (Tileset tileset3 : this.tilesets) {
                 if (tileset3.usedInFogLayer) {
@@ -1146,6 +1206,7 @@ public final class TileMap {
             }
             Tileset.freeUnusedImages();
             rebuildTileAtlases();
+            long rwxAtlasNs = System.nanoTime();
             this.objectsLayer = getObjectLayerByName("triggers");
             MapObject mapObjectFindObjectByName = null;
             if (this.objectsLayer != null) {
@@ -1197,6 +1258,17 @@ public final class TileMap {
             if (z2 && z3) {
                 this.fogPeriodicMaintenanceEnabled = true;
             }
+            long rwxLoadEndNs = System.nanoTime();
+            GameEngine.log("RWX_LOAD_MAP dom=" + rwxMs(rwxPhaseNs, rwxDomNs)
+                    + "ms fog=" + rwxMs(rwxDomNs, rwxFogNs)
+                    + "ms tilesets=" + rwxMs(rwxFogNs, rwxTilesetsNs)
+                    + "ms decode=" + rwxMs(rwxTilesetsNs, rwxDecodeNs)
+                    + "ms buildTiles=" + rwxMs(rwxDecodeNs, rwxBuildNs)
+                    + "ms objects=" + rwxMs(rwxBuildNs, rwxObjectsNs)
+                    + "ms atlas=" + rwxMs(rwxObjectsNs, rwxAtlasNs)
+                    + "ms tail=" + rwxMs(rwxAtlasNs, rwxLoadEndNs)
+                    + "ms total=" + rwxMs(rwxLoadStartNs, rwxLoadEndNs)
+                    + "ms threads=" + rwxThreads + " layers=" + rwxSpecs.size());
             this.isCursorActive = true;
         } catch (IOException e) {
             throw new MapLoadException("Failed to parse map", e);

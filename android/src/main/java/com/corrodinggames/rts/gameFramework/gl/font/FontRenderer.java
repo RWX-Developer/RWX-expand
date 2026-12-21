@@ -16,7 +16,9 @@ import java.util.ArrayList;
 /* JADX INFO: renamed from: com.corrodinggames.rts.gameFramework.b.a.b */
 /* JADX INFO: loaded from: classes.dex */
 public final class FontRenderer {
-    public static boolean z = true;
+    // RWX：文本渲染的 glGetError 检查默认关闭（与 OpenGLRenderer 的 RWX_GL_ERROR_CHECK 同一开关），
+    // 每字符串一次同步查询是文本绘制的固定开销。
+    public static boolean z = io.github.rwx.probe.RwxFlags.isOn("RWX_GL_ERROR_CHECK", "rwx.glErrorCheck");
 
     /* JADX INFO: renamed from: a, reason: collision with root package name */
     AssetManager f549a;

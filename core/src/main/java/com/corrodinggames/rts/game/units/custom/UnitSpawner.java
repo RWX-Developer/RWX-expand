@@ -22,6 +22,60 @@ public class UnitSpawner {
     /* JADX INFO: renamed from: a */
     FastArrayList<SpawnConfig> spawnQueue;
 
+    /**
+     * RWX 2026-12-19：本 spawner 会生成的单位类型（直接读 spawnQueue，不反射）。
+     * 供 AI 抽取池使用：工厂的 action 能产出哪些 UnitType（参考 unit-counter-mod 的
+     * producedUnitTypes 做法：SpawnUnitAction.produceUnits.spawnQueue → 条目 unitType.c()）。
+     */
+    public java.util.ArrayList<com.corrodinggames.rts.game.units.UnitType> rwxSpawnedUnitTypes() {
+        java.util.ArrayList<com.corrodinggames.rts.game.units.UnitType> out =
+                new java.util.ArrayList<com.corrodinggames.rts.game.units.UnitType>();
+        try {
+            if (this.spawnQueue != null) {
+                for (int i = 0; i < this.spawnQueue.size(); i++) {
+                    SpawnConfig config = this.spawnQueue.get(i);
+                    if (config == null || config.unitType == null) {
+                        continue;
+                    }
+                    com.corrodinggames.rts.game.units.UnitType t = config.unitType.c();
+                    if (t != null) {
+                        out.add(t);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /**
+     * RWX 2026-12-20：本 spawner 一次会生成哪些单位、各多少只（按 spawnQueue 里的 spawnCount 汇总）。
+     * 用于队列计入：像 {@code produceUnits:独眼巨人*10,反坦独眼巨人*5} 这种一个队列项实际刷多个单位。
+     */
+    public java.util.LinkedHashMap<String, Integer> rwxSpawnedUnitCounts() {
+        java.util.LinkedHashMap<String, Integer> out = new java.util.LinkedHashMap<String, Integer>();
+        try {
+            if (this.spawnQueue != null) {
+                for (int i = 0; i < this.spawnQueue.size(); i++) {
+                    SpawnConfig config = this.spawnQueue.get(i);
+                    if (config == null || config.unitType == null) {
+                        continue;
+                    }
+                    com.corrodinggames.rts.game.units.UnitType t = config.unitType.c();
+                    if (t == null) {
+                        continue;
+                    }
+                    String name = t.getUnitTypeDescriptionShort();
+                    int count = config.spawnCount <= 0 ? 1 : config.spawnCount;
+                    Integer old = out.get(name);
+                    out.put(name, Integer.valueOf(old == null ? count : old.intValue() + count));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     public static UnitSpawner a(String str, String str2, String str3) throws ConfigParseException {
         return b(null, str, str2, str3, false);
     }

@@ -52,6 +52,12 @@ public class Path {
     /* JADX INFO: renamed from: v */
     public boolean isSolved;
     public boolean w;
+    /**
+     * RWX：该路径仍在 PathEngine 的排队队列 J 里、尚未派发给求解线程。
+     * 排队期间不扣 remainingTimeMs（否则排队稍久就会被判超时，走 d(f) 的阻塞等待分支，
+     * 逻辑线程要同步等求解线程算完，单帧被拖到几百毫秒）。
+     */
+    public boolean rwxQueued;
     // RWX：寻路器穷尽整个可达区仍到不了真目标时置位（PathSolver.e 的 "could not find end node" 分支）。
     // 背景：原来单位会退化成「走向全图最近点」，到了以后发现还差得远，冷却归零再请求，
     // 永远循环——12000 兵时每轮都是全图扫描 + 穷尽 A*，是卡顿的大头之一。
@@ -159,14 +165,29 @@ public class Path {
         if (pathCostMapA == null) {
             throw new RuntimeException("Could not get costs for:" + this.movementType.toString());
         }
+        // RWX：e/f 是池化数组，路径快照持有期间要 retain；换新快照前先放掉旧的。
+        if (this.z != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(this.z);
+        }
+        if (this.A != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(this.A);
+        }
         this.y = pathCostMapA.d;
         this.z = pathCostMapA.e;
         this.A = pathCostMapA.f;
         this.B = pathCostMapA.g;
         this.C = pathCostMapA.j;
+        io.github.rwx.util.RwxByteArrayPool.retain(this.z);
+        io.github.rwx.util.RwxByteArrayPool.retain(this.A);
     }
 
     public void f() {
+        if (this.z != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(this.z);
+        }
+        if (this.A != null) {
+            io.github.rwx.util.RwxByteArrayPool.release(this.A);
+        }
         this.y = null;
         this.z = null;
         this.A = null;
@@ -236,10 +257,6 @@ public class Path {
 
     public boolean a(Path path) {
         return this == path;
-    }
-
-    public PathPositionProvider a(BaseUnit baseUnit) {
-        return null;
     }
 
     public LinkedList a() {

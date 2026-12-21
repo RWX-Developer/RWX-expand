@@ -11,12 +11,17 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.rwx.i18n.I18n
 import io.github.rwx.ui.ColorSchemeRegistry
@@ -85,6 +90,9 @@ fun SettingsScreen(
                                     onChange = { onAction(SettingsUiAction.PreviewSlider(state.page, item.key, it)) },
                                     onCommit = { onAction(SettingsUiAction.CommitSlider(state.page, item.key)) },
                                 )
+                                is SettingsItemState.NumberInput -> SettingsNumberInput(item) {
+                                    onAction(SettingsUiAction.EditNumber(state.page, item.key, it))
+                                }
                                 is SettingsItemState.ColorScheme -> SettingsColorScheme(item, enableAnimations = enableAnimations) {
                                     onAction(SettingsUiAction.SelectColorScheme(item.id))
                                 }
@@ -198,6 +206,7 @@ private val SettingsItemState.stableKey: String
     get() = when (this) {
         is SettingsItemState.Toggle -> key
         is SettingsItemState.Slider -> key
+        is SettingsItemState.NumberInput -> key
         is SettingsItemState.ColorScheme -> "color-scheme:${id.value}"
         is SettingsItemState.StorageLocation -> "storage-location:${selectedType}"
         is SettingsItemState.RenderBackend -> "desktop-render-backend"
@@ -257,6 +266,41 @@ private fun SettingsSlider(item: SettingsItemState.Slider, onChange: (Float) -> 
                 valueRange = item.min..item.max,
                 steps = if (item.step > 0f) ((item.max - item.min) / item.step).roundToInt().minus(1).coerceAtLeast(0) else 0,
                 modifier = Modifier.fillMaxWidth().testTag(item.key),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsNumberInput(item: SettingsItemState.NumberInput, onCommit: (Int) -> Unit) {
+    var draft by remember(item.key) { mutableStateOf(item.value.toString()) }
+    var focused by remember(item.key) { mutableStateOf(false) }
+    LaunchedEffect(item.value) {
+        if (!focused) draft = item.value.toString()
+    }
+    fun commit() {
+        val parsed = draft.trim().toIntOrNull()?.coerceIn(item.min, item.max) ?: item.value
+        draft = parsed.toString()
+        if (parsed != item.value) onCommit(parsed)
+    }
+    SettingsCard {
+        Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { text ->
+                    if (text.length <= 5 && text.all { it.isDigit() }) draft = text
+                },
+                label = { Text(item.label) },
+                supportingText = { Text(item.hint) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commit() }),
+                modifier = Modifier.fillMaxWidth()
+                    .onFocusChanged {
+                        if (focused && !it.isFocused) commit()
+                        focused = it.isFocused
+                    }
+                    .testTag(item.key),
             )
         }
     }

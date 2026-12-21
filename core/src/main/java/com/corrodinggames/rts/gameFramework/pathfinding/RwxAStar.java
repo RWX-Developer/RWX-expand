@@ -3,63 +3,87 @@ package com.corrodinggames.rts.gameFramework.pathfinding;
 import java.util.LinkedList;
 
 /**
- * RWX：自研 A* 寻路。
+ * RWX：唯一的寻路 A* 实现（默认启用；-Drwx.astar=0 才回退原版双侧 A*）。
  *
- * 为什么自己写：原求解器的 open 表用线性扫描找最小 f，同分时按插入顺序取，
- * 结果路径容易贴着一侧边界走（老师实测到的「跑到西北角/边缘」）。这里换成：
- *  - 二叉堆维护 open 表，同 f 时用更小的 h 优先（更愿意朝目标直走）；
- *  - 8 方向移动，禁止贴角斜穿（两边都是墙时不许斜走）；
- *  - 展开节点上限与原求解器一致（6000），超了就当失败，交回原求解器。
+ * 设计尽量简单，只保留规则必需的部分：
+ *  - 8 方向移动，禁止贴角斜穿（对角要求两侧正交格都可走）；
+ *  - 二叉堆维护 open 表，同 f 时用更小的 h 优先（更愿意朝目标直走，避免贴边走）；
+ *  - 步进代价 = 1 + 格子代价×COST_SCALE（直走），斜走再乘 1.414；
+ *  - 目标接受半径（Chebyshev）：终点可落在以目标格为中心、边长 2r+1 的方框内任意可走格，
+ *    与原版 PathSolver.e() 的“目标半径 s5”一致——右键点在被建筑/单位占住的格子上时，
+ *    不再因为目标格不可走而回退到旧求解器；
+ *  - 起点格允许不可走（单位站在建筑/特殊地形上时照常出发）；
+ *  - 目标方框内没有可走格、或起点与目标方框不在同一连通地形组 → 直接判不可达；
+ *  - 展开节点超过 MAX_EXPAND 才返回 null，交回旧求解器（保底，正常几乎不触发）。
  *
- * 地形与移动类型（实测读代码得出）：
+ * 地形与移动类型：
  *  - PathSolver.a(x,y) 返回「地形代价 + 建筑代价 + 物件代价×10」，任一层为 -1 即不可走；
- *  - 三张代价图是按移动类型分别维护的（PathCostMap 通过 C.a(UnitMovementType) 取图），
- *    移动类型共 8 种：NONE / LAND / BUILDING / AIR / WATER / HOVER / OVER_CLIFF / OVER_CLIFF_WATER；
- *  - 所以 A* 不需要自己判断“水/陆/悬崖”，只要问 solver.a(x,y)，就是该兵种视角下的真实代价。
- * 步进代价 = 1 + 格子代价×COST_SCALE（直走），斜走再乘 1.414；COST_SCALE 默认 0.1，
- * 即代价 10 相当于多花 1 步。这样单位会绕开高代价地形（沼泽、斜坡），而不是只看“能不能走”。
+ *  - 三张代价图按移动类型分别维护（PathCostMap 通过 C.a(UnitMovementType) 取图）。
  *
- * 只在 -Drwx.astar=0 时关闭；失败时返回 null，调用方回退到原求解器。
+ * 复用缓冲：每线程一份 scratch（gScore/cameFrom/closed/hScore/heap/touched），
+ * 用 dirty 列表只重置本次写过的格子，不清整张表（与每次新建零值数组逐字节等价）。
  */
 public final class RwxAStar {
 
-    // RWX：扩展上限改成可调。实验台实测：6000 在合成复杂图上会“明明可达却放弃”。
+    // 扩展上限：实验台实测 6000 在合成复杂图上会“明明可达却放弃”，放宽到 60000 仍超限才交回旧求解器。
     private static final int MAX_EXPAND = io.github.rwx.probe.RwxFlags.getInt(
             "RWX_ASTAR_MAX_EXPAND", "rwx.astar.maxExpand", 60000, 1000, 2000000);
     // 地形代价换算系数：代价 10 的格子相当于多花 1 步。可用 -Drwx.astar.costScale 调整。
     private static final float COST_SCALE = io.github.rwx.probe.RwxFlags.getFloat(
             "RWX_ASTAR_COST_SCALE", "rwx.astar.costScale", 0.1f, 0.0f, 10.0f);
 
-    // RWX：首次调用/首次失败各打一行，方便确认 A* 真的在跑（各只打一次，不刷屏）。
+    // RWX：首次调用/首次失败/首次回退各打一行，方便确认 A* 真的在跑（各只打一次，不刷屏）。
     private static boolean rwxLoggedOk = false;
     private static boolean rwxLoggedFail = false;
+    private static boolean rwxLoggedFallback = false;
+    private static boolean rwxLoggedSnap = false;
 
     private RwxAStar() {
     }
 
-    private static float heuristic(int x, int y, int ex, int ey) {
-        int dx = Math.abs(x - ex);
-        int dy = Math.abs(y - ey);
+    /** 到目标方框（中心 ex,ey，半径 r）的 octile 启发式，对方框可采纳。 */
+    private static float heuristic(int x, int y, int ex, int ey, int r) {
+        int dx = Math.abs(x - ex) - r;
+        int dy = Math.abs(y - ey) - r;
+        if (dx < 0) { dx = 0; }
+        if (dy < 0) { dy = 0; }
         int min = Math.min(dx, dy);
         int max = Math.max(dx, dy);
         return (float) (max + (Math.sqrt(2.0) - 1.0) * min);
     }
 
-    /**
-     * @return 从起点到终点的航点表（含起点，不含起点之外的重复点）；失败返回 null。
-     */
+    /** 兼容旧调用（tools/pathlab）：精确目标格、失败返回 null。 */
     public static LinkedList<PathPoint> find(PathSolver solver, int sx, int sy, int ex, int ey) {
+        return find(solver, sx, sy, ex, ey, 0, null);
+    }
+
+    /**
+     * @param goalRadius 目标接受半径（Chebyshev，格），来自 Path.n
+     * @param path       非 null 时：不可达置 endUnreachable 并返回空表；为 null（工具台）时失败返回 null
+     * @return 航点表（起点优先，不含重复起点）；返回 null 表示扩展超限，调用方应回退旧求解器
+     */
+    public static LinkedList<PathPoint> find(PathSolver solver, int sx, int sy, int ex, int ey,
+                                             int goalRadius, Path path) {
         int w = solver.g;
         int h = solver.h;
         if (w <= 0 || h <= 0) { return null; }
-        if (sx < 0 || sy < 0 || ex < 0 || ey < 0 || sx >= w || sy >= h || ex >= w || ey >= h) { return null; }
-        if (solver.a(sx, sy) == -1 || solver.a(ex, ey) == -1) { return null; }
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) { return null; }
+        if (goalRadius < 0) { goalRadius = 0; }
+        boolean toolMode = path == null;
+        if (ex < 0 || ey < 0 || ex >= w || ey >= h) {
+            return fail(toolMode, path);
+        }
+
+        // 目标方框内至少有一格可走，否则直接判不可达（避免空跑整张图）；规则与旧求解器共用。
+        if (!RwxPathRules.goalBoxHasWalkable(solver, ex, ey, goalRadius)) {
+            return fail(toolMode, path);
+        }
+        // 地形组快速失败：起点与目标方框不在同一连通地形组时，A* 会白扫整个连通区
+        if (!RwxPathRules.sameTerrainGroup(solver, sx, sy, ex, ey, goalRadius)) {
+            return fail(toolMode, path);
+        }
 
         int total = w * h;
-        // RWX：数组改为每次复用（原来每次寻路都 new float[total]/int[total]/boolean[total]...，
-        // 350×350 的地图一次调用 ≈ 2.1 MB 垃圾；单位移动一多 GC 就抖）。
-        // 用 dirty 列表记录本次被写过的格子，下次调用只重置这些格子，
-        // 不清整张表 —— 与「每次新建零值数组」逐字节等价。
         RwxScratch sc = SCRATCH.get();
         if (sc == null) {
             sc = new RwxScratch();
@@ -102,9 +126,8 @@ public final class RwxAStar {
 
         int heapSize = 0;
         int start = sy * w + sx;
-        int goal = ey * w + ex;
         gScore[start] = 0.0f;
-        hScore[start] = heuristic(sx, sy, ex, ey);
+        hScore[start] = heuristic(sx, sy, ex, ey, goalRadius);
         touched[touchedN++] = start;
         heap[heapSize++] = start;
 
@@ -117,24 +140,39 @@ public final class RwxAStar {
             heapSize--;
             if (closed[cur]) { continue; }
             closed[cur] = true;
-            if (cur == goal) {
-                LinkedList rwxPath = buildPath(cameFrom, cur, w, sx, sy);
+            int cx = cur % w;
+            int cy = cur / w;
+            if (RwxPathRules.withinGoalRadius(cx, cy, ex, ey, goalRadius) && solver.a(cx, cy) != -1) {
+                LinkedList rwxPath = buildPath(cameFrom, cur, w);
                 sc.touchedN = touchedN;
+                if (goalRadius > 0 && !rwxLoggedSnap) {
+                    rwxLoggedSnap = true;
+                    io.github.rwx.probe.RwxPerf.out("RWX_ASTAR goal-radius r=" + goalRadius
+                            + " end=" + ex + "," + ey + " landed=" + cx + "," + cy);
+                }
                 if (!rwxLoggedOk) {
                     rwxLoggedOk = true;
-                    io.github.rwx.probe.RwxPerf.out("RWX_ASTAR ok map=" + w + "x" + h + " nodes=" + rwxPath.size() + " expand=" + expanded + " costScale=" + COST_SCALE);
+                    io.github.rwx.probe.RwxPerf.out("RWX_ASTAR ok map=" + w + "x" + h + " nodes=" + rwxPath.size()
+                            + " expand=" + expanded + " costScale=" + COST_SCALE + " radius=" + goalRadius);
                 }
                 return rwxPath;
             }
-            if (++expanded > MAX_EXPAND) { sc.touchedN = touchedN; return null; }
+            if (++expanded > MAX_EXPAND) {
+                sc.touchedN = touchedN;
+                if (!rwxLoggedFallback) {
+                    rwxLoggedFallback = true;
+                    io.github.rwx.probe.RwxPerf.out("RWX_ASTAR fallback-to-legacy map=" + w + "x" + h
+                            + " expand=" + expanded + " start=" + sx + "," + sy + " end=" + ex + "," + ey);
+                }
+                return null;
+            }
 
-            int cx = cur % w;
-            int cy = cur / w;
             for (int d = 0; d < 8; d++) {
                 int nx = cx + dxs[d];
                 int ny = cy + dys[d];
                 if (nx < 0 || ny < 0 || nx >= w || ny >= h) { continue; }
-                if (solver.a(nx, ny) == -1) { continue; }
+                int tileCost = solver.a(nx, ny);
+                if (tileCost == -1) { continue; }
                 boolean diagonal = d >= 4;
                 if (diagonal) {
                     // 禁止贴角斜穿：两侧任一格不可走就不许斜走
@@ -142,9 +180,6 @@ public final class RwxAStar {
                 }
                 int ni = ny * w + nx;
                 if (closed[ni]) { continue; }
-                // 进入目标格的代价：1 + 该格代价×COST_SCALE，斜走再乘 1.414
-                int tileCost = solver.a(nx, ny);
-                if (tileCost < 0) { continue; }
                 float step = (1.0f + tileCost * COST_SCALE) * (diagonal ? 1.4142135f : 1.0f);
                 float tentative = gScore[cur] + step;
                 float rwxOld = gScore[ni];
@@ -155,7 +190,7 @@ public final class RwxAStar {
                 }
                 gScore[ni] = tentative;
                 cameFrom[ni] = cur;
-                hScore[ni] = heuristic(nx, ny, ex, ey);
+                hScore[ni] = heuristic(nx, ny, ex, ey, goalRadius);
                 if (heapSize < heap.length) {
                     heap[heapSize] = ni;
                     siftUp(heap, heapSize, gScore, hScore);
@@ -165,13 +200,21 @@ public final class RwxAStar {
         }
         if (!rwxLoggedFail) {
             rwxLoggedFail = true;
-            io.github.rwx.probe.RwxPerf.out("RWX_ASTAR fail-to-find map=" + w + "x" + h + " expand=" + expanded + " start=" + sx + "," + sy + " end=" + ex + "," + ey);
+            io.github.rwx.probe.RwxPerf.out("RWX_ASTAR fail-to-find map=" + w + "x" + h + " expand=" + expanded
+                    + " start=" + sx + "," + sy + " end=" + ex + "," + ey + " radius=" + goalRadius);
         }
         sc.touchedN = touchedN;
-        return null;
+        return fail(toolMode, path);
     }
 
-    /** RWX：A* 复用缓冲（见 find 开头注释）。每个线程一份。 */
+    private static LinkedList<PathPoint> fail(boolean toolMode, Path path) {
+        if (!toolMode && path != null) {
+            path.endUnreachable = true;
+        }
+        return toolMode ? null : new LinkedList<PathPoint>();
+    }
+
+    /** RWX：A* 复用缓冲（见类注释）。每个线程一份。 */
     private static final class RwxScratch {
         float[] gScore;
         int[] cameFrom;
@@ -217,7 +260,7 @@ public final class RwxAStar {
         return out;
     }
 
-    private static LinkedList<PathPoint> buildPath(int[] cameFrom, int goal, int w, int sx, int sy) {
+    private static LinkedList<PathPoint> buildPath(int[] cameFrom, int goal, int w) {
         LinkedList<PathPoint> rev = new LinkedList<PathPoint>();
         int cur = goal;
         while (cur != -1) {

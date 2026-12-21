@@ -8,7 +8,6 @@ import com.corrodinggames.rts.game.units.OrderableUnit;
 import com.corrodinggames.rts.game.units.UnitMovementType;
 import com.corrodinggames.rts.gameFramework.GameEngine;
 import com.corrodinggames.rts.gameFramework.Utility;
-import com.corrodinggames.rts.gameFramework.pathfinding.DynamicUnitPath;
 import com.corrodinggames.rts.gameFramework.pathfinding.Path;
 import com.corrodinggames.rts.gameFramework.pathfinding.PathCostMap;
 import com.corrodinggames.rts.gameFramework.pathfinding.PathSolver;
@@ -26,7 +25,6 @@ public final class PathEngine {
     static boolean b;
     static boolean c;
     static boolean d;
-    public static DynamicUnitPath e;
     static boolean f;
     static boolean g;
     static boolean h;
@@ -67,8 +65,11 @@ public final class PathEngine {
     public Paint w = new Paint();
     Paint F = new Paint();
     public Object G = new Object();
-    LinkedList<Path> I = new LinkedList();
-    LinkedList<Path> J = new LinkedList();
+    // RWX：队列从 LinkedList 换成 ArrayList，所有遍历改成下标循环。
+    // JFR 采样显示对局运行期 PathEngine.d() 的 LinkedList 迭代器是热点分配之一；
+    // ArrayList 下标循环不产生任何迭代器对象。
+    ArrayList<Path> I = new ArrayList<Path>();
+    ArrayList<Path> J = new ArrayList<Path>();
     Object K = new Object();
     ArrayList<PathSolver> H = new ArrayList();
 
@@ -202,7 +203,6 @@ public final class PathEngine {
         this.mapSignature = PathCostMap.a(tileMap);
         this.widthTiles = (short) tileMap.groundLayer.widthTiles;
         this.heightTiles = (short) tileMap.groundLayer.heightTiles;
-        e = null;
         this.u.clear();
         this.v = new PathCostMap[0];
         this.noneCostMap = new PathCostMap(this, UnitMovementType.NONE, this.widthTiles, this.heightTiles);
@@ -320,33 +320,41 @@ public final class PathEngine {
     }
 
     public PathEngine() {
-        this.H.add(new PathSolver(this));
-        int iDoubleToString = Utility.getCpuCoreCount();
-        if (iDoubleToString > 1) {
-            GameEngine.log("PathEngine", "We have " + iDoubleToString + " cores, creating extra solvers");
-            this.H.add(new PathSolver(this));
+        // RWX：求解线程数可配置。默认沿用原版（多核 2 条、单核 1 条），
+        // 大场面寻路排队时可用 -Drwx.pathSolvers=N / RWX_PATH_SOLVERS=N 增加线程。
+        int rwxSolvers = io.github.rwx.probe.RwxFlags.getInt(
+                "RWX_PATH_SOLVERS", "rwx.pathSolvers", 0, 0, 8);
+        if (rwxSolvers <= 0) {
+            rwxSolvers = io.github.rwx.probe.RwxThreadPolicy.solverThreads();
+            GameEngine.log("PathEngine", "RWX_THREAD_POLICY cores=" + io.github.rwx.probe.RwxThreadPolicy.cores()
+                    + " budget=" + io.github.rwx.probe.RwxThreadPolicy.budget()
+                    + " solver=" + rwxSolvers
+                    + " work=" + io.github.rwx.probe.RwxThreadPolicy.queryThreads()
+                    + " decode=" + io.github.rwx.probe.RwxThreadPolicy.decodeThreads());
         } else {
-            GameEngine.log("PathEngine", "We only have one core, using single solver");
+            GameEngine.log("PathEngine", "RWX_PATH_SOLVERS override -> solvers=" + rwxSolvers);
         }
-        Iterator it = this.H.iterator();
-        while (it.hasNext()) {
-            ((PathSolver) it.next()).c();
+        for (int rwxI = 0; rwxI < rwxSolvers; rwxI++) {
+            this.H.add(new PathSolver(this));
+        }
+        for (int rwxI = 0; rwxI < this.H.size(); rwxI++) {
+            this.H.get(rwxI).c();
         }
     }
 
     public void c() {
-        Iterator it = this.I.iterator();
-        while (it.hasNext()) {
-            ((Path) it.next()).w = true;
+        for (int rwxI = 0; rwxI < this.I.size(); rwxI++) {
+            this.I.get(rwxI).w = true;
+            this.I.get(rwxI).rwxQueued = false;
         }
         this.I.clear();
         h();
     }
 
     public void d() {
-        Iterator it = this.I.iterator();
-        while (it.hasNext()) {
-            a((Path) it.next());
+        for (int rwxI = 0; rwxI < this.I.size(); rwxI++) {
+            this.I.get(rwxI).rwxQueued = false;
+            a(this.I.get(rwxI));
         }
         this.I.clear();
         h();
@@ -418,21 +426,6 @@ public final class PathEngine {
     }
 
     public Path a(boolean z) {
-        return a(z, OrderableUnit.L);
-    }
-
-    /**
-     * RWX：按「本条请求是否走流场」显式选择路径实现。
-     *
-     * <p>原来只看全局 {@code OrderableUnit.L}，一开就全军走流场；但流场是 O(地图格数) 的
-     * 固定成本，两格距离的移动也去建一张全图 Dijkstra 显然是亏的。调用方
-     * （{@code OrderableUnit.createPathToTarget}）会按起终点距离决定用哪种，
-     * 短距离仍走 A*。
-     */
-    public Path a(boolean z, boolean flow) {
-        if (flow) {
-            return new DynamicUnitPath(this, z);
-        }
         return new Path(this, z);
     }
 
@@ -497,6 +490,7 @@ public final class PathEngine {
     }
 
     public void b(float f2) {
+        long rwxT = io.github.rwx.probe.RwxPerf.now();
         for (PathCostMap pathCostMap : this.v) {
             pathCostMap.p = 0;
             if (pathCostMap.o) {
@@ -504,8 +498,15 @@ public final class PathEngine {
                 pathCostMap.c(null);
             }
         }
+        rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.PATH_COST, rwxT);
         i();
+        rwxT = io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.PATH_SOLVE, rwxT);
         d(f2);
+        io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.PATH_WAIT, rwxT);
+        synchronized (this.K) {
+            io.github.rwx.probe.RwxPerf.pathQueueLen = this.J.size();
+            io.github.rwx.probe.RwxPerf.pathInFlightLen = this.I.size();
+        }
     }
 
     public void c(float f2) {
@@ -513,22 +514,6 @@ public final class PathEngine {
             for (Path path : k) {
                 path.h();
                 path.g();
-            }
-        }
-        if (d) {
-            boolean z = true;
-            GameEngine gameEngine = GameEngine.getInstance();
-            if (gameEngine.gameUI.selectedUnitsList.b > 0) {
-                BaseUnit baseUnitA = gameEngine.gameUI.selectedUnitsList.get(0);
-                if (baseUnitA instanceof OrderableUnit) {
-                    OrderableUnit orderableUnit = (OrderableUnit) baseUnitA;
-                    if (orderableUnit.pathPositionProvider != null) {
-                        orderableUnit.pathPositionProvider.d(orderableUnit);
-                        z = false;
-                    }
-                }
-            }
-            if (z) {
             }
         }
         if (f) {
@@ -539,7 +524,8 @@ public final class PathEngine {
     }
 
     public boolean e() {
-        for (Path path : this.I) {
+        for (int rwxI = 0; rwxI < this.I.size(); rwxI++) {
+            Path path = this.I.get(rwxI);
             if (path.remainingTimeMs <= 0.0f && !path.c()) {
                 return true;
             }
@@ -550,7 +536,8 @@ public final class PathEngine {
     public String f() {
         String str = null;
         int i2 = 0;
-        for (Path path : this.I) {
+        for (int rwxI = 0; rwxI < this.I.size(); rwxI++) {
+            Path path = this.I.get(rwxI);
             if (path.remainingTimeMs <= 0.0f && !path.c()) {
                 if (str == null) {
                     str = "[distance:" + Utility.distance(path.startTileX, path.startTileY, path.endTileX, path.endTileY) + ", allowedDelay:" + path.allowedDelayMs + " lowPriority:" + path.isLowPriority + "]";
@@ -566,9 +553,13 @@ public final class PathEngine {
     }
 
     private void d(float f2) {
-        Iterator it = this.I.iterator();
-        while (it.hasNext()) {
-            Path path = (Path) it.next();
+        for (int rwxI = 0; rwxI < this.I.size(); ) {
+            Path path = this.I.get(rwxI);
+            // RWX：还在排队等求解器派发的路径不计超时（见 Path.rwxQueued）。
+            if (path.rwxQueued) {
+                rwxI++;
+                continue;
+            }
             if (path.remainingTimeMs <= 0.0f) {
                 path.remainingTimeMs = 0.0f;
                 path.isTimedOut = true;
@@ -582,58 +573,98 @@ public final class PathEngine {
                     if (GameEngine.getInstance().isInNetworkOrReplay()) {
                         GameEngine.log("PathEngine", "updateUnfinishedPaths: path wasn't solved, isGoingToBlockThisFrame did not protect");
                     }
+                    long rwxWaitT = io.github.rwx.probe.RwxPerf.now();
                     a(path);
+                    io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.PATH_WAIT, rwxWaitT);
                 }
                 if (path.c()) {
-                    it.remove();
+                    this.I.remove(rwxI);
+                    continue;
                 }
             } else {
                 path.remainingTimeMs -= f2;
             }
+            rwxI++;
         }
     }
 
     private Path g() {
-        Path path = null;
-        for (Path path2 : this.J) {
-            if (path == null || path.remainingTimeMs > path2.remainingTimeMs) {
-                path = path2;
-            }
-        }
-        if (path == null) {
+        // RWX：改为先进先出（旧实现取 remainingTimeMs 最大的路径，长距离请求预算大 360ms、
+        // 短距离只有 12ms，会一直插队到短距离请求前面；排队路径不再靠超时阻塞兜底后，
+        // 持续涌入的长请求会把短路径饿死，表现同样是「寻路停止」）。J 只由逻辑线程按到达顺序追加。
+        if (this.J.isEmpty()) {
             throw new RuntimeException("Failed to find any paths");
         }
-        if (!this.J.remove(path)) {
-            throw new RuntimeException("Failed remove found path");
-        }
+        Path path = this.J.remove(0);
+        path.rwxQueued = false;
         return path;
     }
 
     private void b(Path path) {
         synchronized (this.K) {
+            path.rwxQueued = true;
             this.J.add(path);
         }
     }
 
     private void h() {
         synchronized (this.K) {
+            for (int rwxI = 0; rwxI < this.J.size(); rwxI++) {
+                this.J.get(rwxI).rwxQueued = false;
+            }
             this.J.clear();
         }
     }
 
     private void i() {
-        PathSolver pathSolverJ;
-        LinkedList linkedList = this.J;
-        if (linkedList.size() > 0) {
-            synchronized (this.K) {
-                while (linkedList.size() > 0 && (pathSolverJ = j()) != null) {
-                    Path pathG = g();
-                    if (!pathG.isSolved) {
-                        a(pathSolverJ, pathG);
+        synchronized (this.K) {
+            while (!this.J.isEmpty()) {
+                PathSolver pathSolverJ = j();
+                if (pathSolverJ == null) {
+                    break;
+                }
+                Path pathG = g();
+                if (pathG.isSolved) {
+                    continue;
+                }
+                if (!a(pathSolverJ, pathG)) {
+                    // 求解器刚被自取线程占用：放回队列，继续找其它空闲求解器
+                    b(pathG);
+                    continue;
+                }
+            }
+        }
+    }
+
+    /**
+     * RWX：求解线程空闲时直接从队列取下一个路径（自取任务）。
+     *
+     * <p>旧实现只在逻辑线程每 tick 的 i() 里派发，最多派发「求解器数」条（通常 2 条）。
+     * 大场面一帧涌入几百条寻路请求时队列越积越长，而排队路径又不再靠超时阻塞兜底，
+     * 单位会拿着 aU 一直等不到路径，表现就是「单位寻路停止」。
+     * 与逻辑线程派发共用 K 锁，避免同一求解器被重复指派。
+     */
+    public boolean rwxAssignNextTo(PathSolver solver) {
+        synchronized (this.K) {
+            while (!this.J.isEmpty()) {
+                Path p = g();
+                if (p.isSolved) {
+                    continue;
+                }
+                if (!solver.s) {
+                    b(p);
+                    return false;
+                }
+                synchronized (p) {
+                    if (!p.isSolved) {
+                        solver.a(p);
+                        solver.a();
+                        return true;
                     }
                 }
             }
         }
+        return false;
     }
 
     private PathSolver j() {
@@ -661,7 +692,17 @@ public final class PathEngine {
                     }
                 }
             }
-            a(pathSolverJ, path);
+            // RWX：求解器可能在 j() 与绑定之间被自取线程占用，需要重试
+            while (!a(pathSolverJ, path)) {
+                synchronized (this.G) {
+                    while ((pathSolverJ = j()) == null) {
+                        try {
+                            this.G.wait(2000L);
+                        } catch (InterruptedException e2) {
+                        }
+                    }
+                }
+            }
         }
         boolean z = false;
         long currentTimeMillis = GameEngine.getCurrentTimeMillis();
@@ -686,12 +727,19 @@ public final class PathEngine {
         }
     }
 
-    private void a(PathSolver pathSolver, Path path) {
-        synchronized (path) {
-            if (!path.isSolved) {
-                pathSolver.a(path);
-                pathSolver.a();
+    /** RWX：绑定路径到空闲求解器并唤醒；返回 false 表示求解器刚被占用（调用方需重试/回队）。 */
+    private boolean a(PathSolver pathSolver, Path path) {
+        synchronized (this.K) {
+            if (!pathSolver.s) {
+                return false;
             }
+            synchronized (path) {
+                if (!path.isSolved) {
+                    pathSolver.a(path);
+                    pathSolver.a();
+                }
+            }
+            return true;
         }
     }
 }

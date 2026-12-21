@@ -1507,7 +1507,7 @@ public class GameLogic extends GameEngine {
     static final int RWX_CUSTOM_STRIDE = rwxPropInt("RWX_CUSTOM_STRIDE", "rwx.customStride", 2);
 
     /** RWX：单位 LOD 分档命中数（每 600 tick 输出一次），用来验证降频到底覆盖了多少单位。 */
-    private static int rwxLodHot, rwxLodWarm, rwxLodCold;
+    private static int rwxLodHot, rwxLodWarm, rwxLodCold, rwxLodDeep;
 
     private static int rwxPropInt(String rwxFlagKey, String rwxPropKey, int rwxDef) {
         return io.github.rwx.probe.RwxFlags.getInt(rwxFlagKey, rwxPropKey, rwxDef, 1, 16);
@@ -1545,11 +1545,6 @@ public class GameLogic extends GameEngine {
         io.github.rwx.probe.RwxProbe.tick(this.currentTick);
         // RWX：经验库的峰值采样（内部每 60 tick 才遍历一次单位表）
         io.github.rwx.ai.learn.AiExperienceRecorder.sampleTick(this, this.currentTick);
-        // RWX：流场池的过期清理与命中率诊断。未启用时两个调用都是空转（ENABLED 常量折叠）。
-        io.github.rwx.pathing.RwxFlowFieldPool.tick(this.currentTick);
-        if (io.github.rwx.pathing.RwxFlowFieldPool.ENABLED && this.currentTick % 600 == 0) {
-            io.github.rwx.probe.RwxPerf.out("RWX_FLOW " + io.github.rwx.pathing.RwxFlowFieldPool.stats());
-        }
         if (this.tileMap != null) {
             { long t0 = io.github.rwx.probe.RwxPerf.now(); this.tileMap.updateFogLogicFrame(f); io.github.rwx.probe.RwxPerf.mark(io.github.rwx.probe.RwxPerf.C_FOG, t0); }
         }
@@ -1599,6 +1594,8 @@ public class GameLogic extends GameEngine {
                     if (rwxStride > 1) {
                         if (rwxStride == 2) {
                             rwxLodWarm++;
+                        } else if (rwxStride > OrderableUnit.RWX_UNIT_LOD_MAX) {
+                            rwxLodDeep++;
                         } else {
                             rwxLodCold++;
                         }
@@ -1719,12 +1716,31 @@ public class GameLogic extends GameEngine {
         io.github.rwx.probe.RwxPerf.stateSum(this.currentTick, this.networkEngine.stateChecksum);
         if (this.currentTick % 600 == 0) {
             rwxLogIndicatorDiag();
-            io.github.rwx.probe.RwxPerf.out("RWX_LOD tick=" + this.currentTick
+            GameEngine.log("RWX_LOD tick=" + this.currentTick
                     + " hot=" + rwxLodHot + " warm=" + rwxLodWarm + " cold=" + rwxLodCold
-                    + " lod=" + (OrderableUnit.RWX_UNIT_LOD ? OrderableUnit.RWX_UNIT_LOD_MAX : 0));
+                    + " deep=" + rwxLodDeep
+                    + " lod=" + (OrderableUnit.RWX_UNIT_LOD ? OrderableUnit.RWX_UNIT_LOD_MAX : 0)
+                    + " deepMax=" + OrderableUnit.RWX_UNIT_LOD_DEEP
+                    + " deepIdle=" + OrderableUnit.RWX_UNIT_LOD_DEEP_IDLE
+                    + " tSkip=" + CustomUnit.rwxTrigSkipped
+                    + " tEval=" + io.github.rwx.probe.RwxPerf.trigEvalTick);
+            io.github.rwx.probe.RwxFullProbe.out("RWX_AI_ADJUDICATE " + com.corrodinggames.rts.game.ai.AiAdjudicator.stats());
+            // RWX 2026-12-20：每玩家完整队列计入（所有玩家都记，含已灭亡/非 AI；逐工厂/建造者明细 + 实际单位清单）
+            io.github.rwx.ai.AiQueueAccounting.dumpIfNeeded(this);
+            // RWX 2026-12-20：下单校对器汇总——**按玩家分别输出**（范围限定在本玩家，不混所有 AI 的订单）
+            for (int rwxOrderT = 0; rwxOrderT < PlayerTeam.TEAM_NEUTRAL; rwxOrderT++) {
+                PlayerTeam rwxOrderTeam = PlayerTeam.k(rwxOrderT);
+                if (rwxOrderTeam instanceof AIController) {
+                    io.github.rwx.probe.RwxFullProbe.out("RWX_AI_ORDER_ADJUDICATE team=" + rwxOrderT + " "
+                            + com.corrodinggames.rts.game.ai.AiOrderAdjudicator.stats((AIController) rwxOrderTeam));
+                }
+            }
+            io.github.rwx.probe.RwxFullProbe.out("RWX_MAP_TERRAIN " + io.github.rwx.ai.RwxMapTerrainStats.describe());
+            CustomUnit.rwxTrigSkipped = 0;
             rwxLodHot = 0;
             rwxLodWarm = 0;
             rwxLodCold = 0;
+            rwxLodDeep = 0;
         }
         this.gameStatistics.b();
         io.github.rwx.probe.RwxPerf.endFrame(rwxT, this.currentTick, transactionalArrayListDK.size(), System.identityHashCode(this));

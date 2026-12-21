@@ -27,7 +27,6 @@ public final class RwxFullProbe {
     private static int spikeCooldownMs = 1000;
     private static volatile String globalBackend = "unknown";
     private static volatile int globalTextures = -1;
-    private static java.io.Writer fileOut;
 
     private static final class Frame {
         long beginNs;
@@ -88,7 +87,8 @@ public final class RwxFullProbe {
         if (resolved) {
             return;
         }
-        enabled = RwxFlags.isOn("RWX_FULL_PROBE", null);
+        // RWX：APK 默认开启性能记录（可用 rwx-flags.txt 的 RWX_FULL_PROBE=0 关闭）；PC 保持默认关。
+        enabled = RwxFlags.isOnDefault("RWX_FULL_PROBE", null, rwxDefaultOnAndroid());
         intervalFrames = RwxFlags.getInt("RWX_FULL_INTERVAL", null, 60, 1, 3600);
         spikeMs = RwxFlags.getInt("RWX_FULL_SPIKE_MS", null, 50, 1, 10000);
         spikeCooldownMs = RwxFlags.getInt("RWX_FULL_SPIKE_COOLDOWN_MS", null, 1000, 0, 600000);
@@ -114,34 +114,14 @@ public final class RwxFullProbe {
         }
     }
 
-    /** 与 RwxPerf.out 同款落盘，但独立文件，避免把全量行淹没在 prof 行里。 */
+    private static boolean rwxDefaultOnAndroid() {
+        String vm = System.getProperty("java.vm.name", "");
+        return vm.contains("Dalvik") || vm.contains("ART");
+    }
+
+    /** 全量/战斗诊断行：统一走引擎日志出口，由 RwxLog 按前缀分流（RWX_FULL_* -> rwx-full.log，RWX_AI_* -> rwx-battle.log）。 */
     public static synchronized void out(String line) {
         GameEngine.log(line);
-        try {
-            if (fileOut == null) {
-                java.io.File dir = null;
-                try {
-                    java.io.File root = io.github.rwx.LegacyAssetBridge.storageRootDir();
-                    if (root != null && root.isDirectory()) {
-                        dir = new java.io.File(root, "logs");
-                    }
-                } catch (Throwable ignored) {
-                }
-                if (dir == null) {
-                    dir = new java.io.File("logs");
-                }
-                if (!dir.isDirectory()) {
-                    dir.mkdirs();
-                }
-                fileOut = new java.io.OutputStreamWriter(
-                        new java.io.FileOutputStream(new java.io.File(dir, "rwx-full.log"), true), "UTF-8");
-            }
-            fileOut.write(line);
-            fileOut.write('\n');
-            fileOut.flush();
-        } catch (Throwable ignored) {
-            // 落盘失败不影响游戏
-        }
     }
 
     public static void beginFrame(int tick, int deltaMs) {

@@ -68,6 +68,11 @@ class HeadlessGameSession(
 
     fun step(deltaSeconds: Float = 1f / 60f) = updateFrame(defaultPreloadViewport, deltaSeconds)
 
+    /** RWX：无头测试用——设置游戏速度倍率（与游戏内快进 gameSpeed 同口径，10 = 十倍速）。 */
+    fun setGameSpeed(speed: Float) = synchronized(gameLock) {
+        gameEngine?.gameSpeed = speed
+    }
+
     override fun updateFrame(viewport: Viewport, deltaSeconds: Float, drainVisibleLayerBuffers: Boolean) {
         require(deltaSeconds.isFinite() && deltaSeconds >= 0f) { "Simulation delta must be finite and non-negative" }
         if (closed.get() || isEngineBusyForUiReads()) return

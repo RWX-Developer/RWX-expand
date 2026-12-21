@@ -152,6 +152,11 @@ public class RwxBoolProgram extends LogicBoolean {
         return this.leaves.length;
     }
 
+    /** 原始表达式树（编译前）。触发器依赖分类需要看到未编译的树。 */
+    public LogicBoolean rwxOriginal() {
+        return this.original;
+    }
+
     public int rwxCodeSize() {
         return this.code.length;
     }

@@ -2950,6 +2950,30 @@ object I18n {
                 ),
             )
 
+            val teamUnitCapHint = entry(
+                key = "settings.gameplay.teamUnitCapHint",
+                translations = linkedMapOf(
+                    "en" to "Range {0}-{1}. Takes effect on the next game.",
+                    "zh-CN" to "范围 {0}-{1}，下一局生效。",
+                ),
+            )
+
+            val teamUnitCapHostedGame = entry(
+                key = "settings.gameplay.teamUnitCapHostedGame",
+                translations = linkedMapOf(
+                    "en" to "Hosted multiplayer unit cap for each team",
+                    "zh-CN" to "私有房间每人单位上限",
+                ),
+            )
+
+            val teamUnitCapSinglePlayer = entry(
+                key = "settings.gameplay.teamUnitCapSinglePlayer",
+                translations = linkedMapOf(
+                    "en" to "Singleplayer unit cap for each team",
+                    "zh-CN" to "单人游戏每人单位上限",
+                ),
+            )
+
             val udpInMultiplayer = entry(
                 key = "settings.gameplay.udpInMultiplayer",
                 translations = linkedMapOf(

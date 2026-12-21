@@ -27,6 +27,9 @@ public class Command {
     /* JADX INFO: renamed from: a */
     public boolean isReplayCommand;
 
+    /** RWX 2026-12-21：锁定动作被拦截的诊断输出上限。 */
+    private static int rwxLockedSkipLogs = 0;
+
     /* JADX INFO: renamed from: b */
     public String debugStackTrace;
 
@@ -1967,6 +1970,22 @@ public class Command {
                     CommandController.logWithRateLimit("Could not find specialAction:" + this.actionId.getId() + " on " + orderableUnit7.r().getUnitTypeDescriptionShort());
                 } else if (!abstractUnitActionA.b(orderableUnit7)) {
                     CommandController.logWithRateLimit("!isAvailable specialAction:" + this.actionId.getId() + " on " + orderableUnit7.r().getUnitTypeDescriptionShort() + " (action being skipped)");
+                    if (CommandController.DEBUG_TRACE_ENABLED) {
+                        CommandController.logWithRateLimit("Command source:" + this.debugStackTrace);
+                    }
+                } else if (abstractUnitActionA.isNotAvailable(orderableUnit7)) {
+                    // RWX 2026-12-21：锁定动作（[action_*] 的 isLocked/isLockedAlt/isLockedAlt2 为真，
+                    // UI 上显示 Locked 的按钮）不允许被任何来源（含 AI 下发的令）点进队列。
+                    CommandController.logWithRateLimit("!locked specialAction:" + this.actionId.getId() + " on " + orderableUnit7.r().getUnitTypeDescriptionShort() + " (action being skipped)");
+                    if (rwxLockedSkipLogs < 200) {
+                        rwxLockedSkipLogs++;
+                        io.github.rwx.probe.RwxFullProbe.out("RWX_ACTION_LOCKED_SKIP team="
+                                + (this.team == null ? "-1" : this.team.teamId)
+                                + " ai=" + (this.team instanceof com.corrodinggames.rts.game.ai.AIController)
+                                + " unit=" + orderableUnit7.r().getUnitTypeDescriptionShort()
+                                + " action=" + this.actionId.getId()
+                                + " tick=" + (GameEngine.getInstance() == null ? -1 : GameEngine.getInstance().currentTick));
+                    }
                     if (CommandController.DEBUG_TRACE_ENABLED) {
                         CommandController.logWithRateLimit("Command source:" + this.debugStackTrace);
                     }

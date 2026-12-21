@@ -333,6 +333,41 @@ public abstract class BaseUnit extends SizedObject {
     /* JADX INFO: renamed from: cF */
     public int unitFlags;
 
+    // ===== RWX 触发器事件化状态（见 RwxTriggerDeps / CustomUnit.rwxTrigBucket） =====
+    public static final int RWX_TRIG_CAT_HP = 0;
+    public static final int RWX_TRIG_CAT_CMD = 1;
+    public static final int RWX_TRIG_CAT_TAG = 2;
+    // RWX 同类合并：单位私有资源 / 单位内存变量的写版本（8 位通道，位于 bit40-47 / bit48-55）。
+    public static final int RWX_TRIG_CAT_RES = 5;
+    public static final int RWX_TRIG_CAT_MEM = 6;
+
+    /** 依赖类别版本：每类 8 位通道（HP=0 / CMD=1 / TAG=2 / RES=5 / MEM=6），变化时 +1。 */
+    public long rwxTrigState;
+
+    /** 各桶上次全量求值时的 rwxTrigState 快照；-1 表示尚未求值（首轮必算）。 */
+    public long rwxTrigSeenF = -1L;
+    public long rwxTrigSeen4 = -1L;
+    public long rwxTrigSeen8 = -1L;
+
+    /**
+     * 各桶上次求值时的 currentHealth（NaN = 尚未求值）。
+     * HP 的直接写入点太多（自回血/运输治疗/价格/模组动作…），逐个打版本不可靠，
+     * 这里在求值时直接比对血量本身，精确且不依赖写钩子。
+     */
+    public float rwxTrigSeenHpF = Float.NaN;
+    public float rwxTrigSeenHp4 = Float.NaN;
+    public float rwxTrigSeenHp8 = Float.NaN;
+
+    /** 上次求值为 true 的条件位（按 CustomUnitCondition.rwxIndex）。 */
+    public long rwxTrigTrueMask;
+
+    /** 依赖类别版本 +1（8 位通道内回绕，不带进位）。 */
+    public final void rwxTrigBump(int cat) {
+        int shift = cat << 3;
+        long v = (((this.rwxTrigState >>> shift) + 1L) & 0xFFL) << shift;
+        this.rwxTrigState = (this.rwxTrigState & ~(0xFFL << shift)) | v;
+    }
+
     /* JADX INFO: renamed from: cG */
     public boolean isSelected;
 
@@ -508,6 +543,7 @@ public abstract class BaseUnit extends SizedObject {
         this.spatialIndexTeamId = -99;
         this.damageEffectTimer2 = 70.0f;
         this.unitCustomEffects = new StoredResources();
+        this.unitCustomEffects.rwxOwner = this;
         this.unitCustomComponents = new AnimationTrackingManager();
         this.unitCustomData = null;
         bS();
@@ -1082,7 +1118,14 @@ public abstract class BaseUnit extends SizedObject {
 
     public void o(float f) {
         if (this.pendingPortalTransfer != null) return;
+        if (this.currentHealth != f) {
+            this.rwxTrigBump(RWX_TRIG_CAT_HP);
+        }
         this.currentHealth = f;
+        // RWX：受击/治疗事件唤醒——深度休眠单位被攻击必须立即恢复更新，不能等 stride 周期。
+        if (this instanceof OrderableUnit) {
+            ((OrderableUnit) this).rwxLodWake();
+        }
     }
 
     public void bS() {

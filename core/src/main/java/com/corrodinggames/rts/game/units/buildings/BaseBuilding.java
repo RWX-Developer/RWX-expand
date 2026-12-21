@@ -67,13 +67,22 @@ public abstract class BaseBuilding extends OrderableUnit {
 
     /* JADX INFO: renamed from: a */
     public static boolean canBuildingBePlacedAt(UnitType unitType, float f, float f2, PlayerTeam playerTeam) {
+        return placementFailureReasonAt(unitType, f, f2, playerTeam) == null;
+    }
+
+    /**
+     * 同 {@link #canBuildingBePlacedAt}，但返回放置失败原因（null = 可放）。
+     * RWX 2026-12-21：海军工厂搜索落点失败时打日志用，定位是「离单位太近」{0}、
+     * 「不是水面」{3} 还是其它规则拒绝。
+     */
+    public static String placementFailureReasonAt(UnitType unitType, float f, float f2, PlayerTeam playerTeam) {
         GameEngine gameEngine = GameEngine.getInstance();
         OrderableUnit orderableUnit = (OrderableUnit) BaseUnit.findTurretPosition(unitType);
         gameEngine.tileMap.updateCursorTileIndexFromWorldPoint(f, f2);
         orderableUnit.posX = gameEngine.tileMap.cursorTileX + orderableUnit.getTileOffsetX();
-        orderableUnit.posY = gameEngine.tileMap.cursorTileY + orderableUnit.getTileOffsetX();
+        orderableUnit.posY = gameEngine.tileMap.cursorTileY + orderableUnit.getTileOffsetY();
         orderableUnit.setUnitTeam(playerTeam);
-        return orderableUnit.canPlaceAtCurrentPosition((PlayerTeam) null);
+        return orderableUnit.getPlacementFailureReason(false, null);
     }
 
     /* JADX INFO: renamed from: R */

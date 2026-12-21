@@ -10,9 +10,7 @@ import io.github.rwx.RwxUnits;
  */
 public final class RwxPerf {
 
-    // RWX：桌面客户端里 GameEngine.log 走 System.err，用 start 启动就没人收集；
-    // 剖析行额外落一份到 logs/rwx-prof.log（工作目录相对路径，即整合包目录）。
-    private static java.io.Writer fileOut;
+    // RWX：剖析行落盘已统一到 io.github.rwx.log.RwxLog（按前缀分流到 logs/rwx-prof.log）。
 
     /**
      * 逐事件调试行（寻路 RWX_PRUNE_SAFE / RWX_UNREACHABLE、每单位事件等）的开关。
@@ -36,9 +34,9 @@ public final class RwxPerf {
         return on;
     }
 
-    /** 调试行出口：默认不输出，需显式开 verbose 或全量探针。 */
+    /** 调试行出口：默认不输出，需显式开 verbose（RWX_PROF_VERBOSE / RWX_PROF=1）。 */
     public static void out(String line) {
-        if (!rwxVerboseOn() && !io.github.rwx.probe.RwxFullProbe.enabled()) {
+        if (!rwxVerboseOn()) {
             return;
         }
         outInternal(line);
@@ -53,33 +51,8 @@ public final class RwxPerf {
     }
 
     private static synchronized void outInternal(String line) {
+        // RWX：文件落盘统一交给 RwxLog 按前缀分流（性能行 -> logs/rwx-prof.log），这里只走引擎日志出口
         GameEngine.log(line);
-        try {
-            if (fileOut == null) {
-                // RWX：与 RwxProbe 同一套落点逻辑：引擎数据根/logs，取不到回落相对 logs
-                java.io.File dir = null;
-                try {
-                    java.io.File root = io.github.rwx.LegacyAssetBridge.storageRootDir();
-                    if (root != null && root.isDirectory()) {
-                        dir = new java.io.File(root, "logs");
-                    }
-                } catch (Throwable ignored) {
-                }
-                if (dir == null) {
-                    dir = new java.io.File("logs");
-                }
-                if (!dir.isDirectory()) {
-                    dir.mkdirs();
-                }
-                fileOut = new java.io.OutputStreamWriter(
-                        new java.io.FileOutputStream(new java.io.File(dir, "rwx-prof.log"), true), "UTF-8");
-            }
-            fileOut.write(line);
-            fileOut.write("\n");
-            fileOut.flush();
-        } catch (Throwable th) {
-            // 落盘失败不影响游戏
-        }
     }
 
     public static final int COMMANDS = 0;
@@ -139,7 +112,20 @@ public final class RwxPerf {
     public static final int AI_CNT2 = 50;   // countUnitsForBuildStrategyWithFilter
     public static final int AI_LOC = 51;    // tryBuildUnit: findBuildLocation / findClosestResource
     public static final int AI_BUILDER = 52; // tryBuildUnit: findBuilderForUnitType
-    private static final int SECTIONS = 53;
+    // RWX：tryBuildUnit 兜底（tryBuildUnitNextToBuilder）细分，定位 aiTBU 长卡顿
+    public static final int AI_FALLBACK = 53;    // tryBuildUnitNextToBuilder 总计
+    public static final int AI_FB_CANPLACE = 54; // 兜底：canBuildingBePlacedAt
+    public static final int AI_FB_AUDIT = 55;    // 兜底：rwxAuditPlacementAt（PlacementSolver.audit + terrainClearance）
+    public static final int AI_FB_CMD = 56;      // 兜底：newCommandForTeam + setBuildTarget
+    public static final int AI_FB_BUILDER = 57;  // 兜底：findBuilderForUnitType
+    // RWX：pathing 真实分段（此前 pathing 槽位记的是 MINIMAP 之后的整段尾耗时）
+    public static final int PATH_SOLVE = 58;     // PathEngine.i() 派发队列
+    public static final int PATH_WAIT = 59;      // PathEngine.d() 超时后阻塞等求解 a(path)
+    public static final int PATH_COST = 60;      // PathEngine.b() 里 PathCostMap 重建
+    // RWX：triggers 分段（求值 vs 动作执行）
+    public static final int TRIG_EVAL = 61;      // 触发器条件求值（rwxTrigBucket 循环总耗时，含动作）
+    public static final int TRIG_ACT = 62;       // 触发器动作执行 a(cond.action, ...)
+    private static final int SECTIONS = 63;
     private static final String[] NAMES = {
             "commands", "objects", "spatial", "collision", "custom",
             "teams", "effects", "minimap", "pathing", "teamAI", "defeat",
@@ -149,7 +135,9 @@ public final class RwxPerf {
             "aiFAB", "aiGBB", "aiTBU", "cNet",
             "aiCanB", "aiCnt", "aiFCR",
             "uBase", "uMove", "uTarget", "uCollQ", "uApply", "uPath", "uState", "uToward",
-            "uMigrate", "uWatch", "aiIdle", "aiMix", "aiCnt2", "aiLoc", "aiBuilder"};
+            "uMigrate", "uWatch", "aiIdle", "aiMix", "aiCnt2", "aiLoc", "aiBuilder",
+            "aiFb", "aiFbCanP", "aiFbAudit", "aiFbCmd", "aiFbBld",
+            "pathSolve", "pathWait", "pathCost", "trigEval", "trigAct"};
 
     // RWX：剖析默认开启（用户双击启动时没有环境变量，之前必须手动设 RWX_PROF=1 才有数据）；
     // 关掉用 RWX_PROF=0（环境变量或 rwx-flags.txt）。每 600 tick/帧各写一行到 logs\rwx-prof.log，
@@ -208,10 +196,33 @@ private static boolean onResolved;
     public static long trigFramesTick;
     public static long trigEvalTick;
     public static long cbVisitsTick;
+    // RWX：寻路队列观测（PathEngine.b(f) 每 tick 更新）：排队等待求解器数 / 未完成路径总数
+    public static int pathQueueLen;
+    public static int pathInFlightLen;
+    // RWX：触发求值原因计数（每 tick 清零）：z 冷却刚结束但仍被缓存跳过 / HP 变化 / 上次 true / 未分类不可缓存 / 依赖版本变化 / 动作执行次数
+    public static long trigZTick;
+    public static long trigHpTick;
+    public static long trigTrueTick;
+    public static long trigUnkTick;
+    public static long trigDepTick;
+    public static long trigActTick;
+    // RWX 同类合并：requireConditional 负结果缓存命中跳过 / 实际求值 / 同类错峰延后（每 tick 清零）
+    public static long trigReqSkipTick;
+    public static long trigReqEvalTick;
+    public static long trigBatchDeferTick;
     // RWX 第十二轮：同一批计数在 600-tick 窗口内的累计，用来给出「稳态窗口」的 cb / lock 数字
     private static long trigWin;
     private static long evalWin;
     private static long cbWin;
+    private static long zWin;
+    private static long hpWin;
+    private static long trueWin;
+    private static long unkWin;
+    private static long depWin;
+    private static long actWin;
+    private static long reqSkipWin;
+    private static long reqEvalWin;
+    private static long batchDeferWin;
     private static long lockBase;
     private static long frameStartNs;
     private static int frames;
@@ -251,13 +262,22 @@ private static boolean onResolved;
         }
     }
 
+    private static boolean rwxAnnounced;
+
     /** 开始一帧计时，返回本帧起点（纳秒）。 */
     public static long beginFrame() {
         if (!ON) {
             return 0L;
         }
+        if (!rwxAnnounced) {
+            rwxAnnounced = true;
+            perfOut("RWX_PERF_RECORD enabled=1 verbose=" + (rwxVerboseOn() ? 1 : 0)
+                    + " unit=" + (profUnit() ? 1 : 0));
+        }
         java.util.Arrays.fill(frameAccNs, 0L);
         trigFramesTick = 0; trigEvalTick = 0; cbVisitsTick = 0;
+        trigZTick = 0; trigHpTick = 0; trigTrueTick = 0; trigUnkTick = 0; trigDepTick = 0; trigActTick = 0;
+        trigReqSkipTick = 0; trigReqEvalTick = 0; trigBatchDeferTick = 0;
         frameStartNs = System.nanoTime();
         return frameStartNs;
     }
@@ -281,18 +301,105 @@ private static boolean onResolved;
     public static final long[] aiHits = new long[AI_HIT_NAMES.length];
     private static final long[] aiHitsBase = new long[AI_HIT_NAMES.length];
 
-    public static void aiHit(int id) {
-        if (ON && id >= 0 && id < aiHits.length) {
-            aiHits[id]++;
+    // RWX：AI 并行工作线程不写主线程的剖析数组，避免并发累加破坏数据。
+    // 每个 worker 任务在线程本地收集器里累加，主线程在 join 后 mergeWorker() 汇总，
+    // 这样 teamAI/aiZones/aiLogic/aiCore 等段在并行模式下仍然有数（口径与串行一致：各队之和）。
+    private static final ThreadLocal<Boolean> rwxWorkerThread = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<WorkerProf> rwxWorkerProf = new ThreadLocal<WorkerProf>();
+    private static final java.util.concurrent.ConcurrentLinkedQueue<WorkerProf> rwxWorkerProfPool
+            = new java.util.concurrent.ConcurrentLinkedQueue<WorkerProf>();
+
+    /** worker 线程的段计时/计数收集器（主线程 mergeWorker 后归还池）。 */
+    public static final class WorkerProf {
+        final long[] accNs = new long[SECTIONS];
+        final long[] maxNs = new long[SECTIONS];
+        final long[] aiHits = new long[AI_HIT_NAMES.length];
+
+        void reset() {
+            java.util.Arrays.fill(accNs, 0L);
+            java.util.Arrays.fill(maxNs, 0L);
+            java.util.Arrays.fill(aiHits, 0L);
         }
+    }
+
+    public static void beginWorker() {
+        rwxWorkerThread.set(Boolean.TRUE);
+        WorkerProf p = rwxWorkerProfPool.poll();
+        if (p == null) {
+            p = new WorkerProf();
+        } else {
+            p.reset();
+        }
+        rwxWorkerProf.set(p);
+    }
+
+    /** 结束 worker：取出收集器交给主线程 mergeWorker()，并清除线程标记。 */
+    public static WorkerProf endWorker() {
+        WorkerProf p = rwxWorkerProf.get();
+        rwxWorkerProf.remove();
+        rwxWorkerThread.remove();
+        return p;
+    }
+
+    /** 主线程合并一个 worker 的剖析数据：段耗时累加（max 取各 worker 最大），AI 计数累加。 */
+    public static void mergeWorker(WorkerProf p) {
+        if (p == null) {
+            return;
+        }
+        if (ON) {
+            for (int i = 0; i < SECTIONS; i++) {
+                long d = p.accNs[i];
+                if (d != 0L) {
+                    accNs[i] += d;
+                    frameAccNs[i] += d;
+                    if (p.maxNs[i] > maxNs[i]) {
+                        maxNs[i] = p.maxNs[i];
+                    }
+                }
+            }
+            for (int i = 0; i < aiHits.length; i++) {
+                long h = p.aiHits[i];
+                if (h != 0L) {
+                    aiHits[i] += h;
+                }
+            }
+        }
+        p.reset();
+        rwxWorkerProfPool.offer(p);
+    }
+
+    private static boolean isWorkerThread() {
+        return Boolean.TRUE.equals(rwxWorkerThread.get());
+    }
+
+    public static void aiHit(int id) {
+        if (!ON || id < 0 || id >= aiHits.length) {
+            return;
+        }
+        if (isWorkerThread()) {
+            WorkerProf p = rwxWorkerProf.get();
+            if (p != null) {
+                p.aiHits[id]++;
+            }
+            return;
+        }
+        aiHits[id]++;
     }
 
     public static void aiHitAdd(int id, long n) {
         // RWX：越界只丢这一条计数，绝不把逻辑线程带崩（踩过一次：数组短一项，
         // 整局在 tick=2 挂掉，Slick 容器起不来）
-        if (ON && id >= 0 && id < aiHits.length) {
-            aiHits[id] += n;
+        if (!ON || id < 0 || id >= aiHits.length) {
+            return;
         }
+        if (isWorkerThread()) {
+            WorkerProf p = rwxWorkerProf.get();
+            if (p != null) {
+                p.aiHits[id] += n;
+            }
+            return;
+        }
+        aiHits[id] += n;
     }
 
     // RWX：状态摘要对照（-Drwx.stateSum=1）。引擎自带的联机校验和
@@ -329,6 +436,18 @@ private static boolean onResolved;
         if (!ON || last == 0L) {
             return last;
         }
+        if (isWorkerThread()) {
+            long nowNs = System.nanoTime();
+            WorkerProf p = rwxWorkerProf.get();
+            if (p != null && id >= 0 && id < SECTIONS) {
+                long deltaNs = nowNs - last;
+                p.accNs[id] += deltaNs;
+                if (deltaNs > p.maxNs[id]) {
+                    p.maxNs[id] = deltaNs;
+                }
+            }
+            return nowNs;
+        }
         long nowNs = System.nanoTime();
         long deltaNs = nowNs - last;
         accNs[id] += deltaNs;
@@ -360,12 +479,24 @@ private static boolean onResolved;
         trigWin += trigFramesTick;
         evalWin += trigEvalTick;
         cbWin += cbVisitsTick;
+        zWin += trigZTick;
+        hpWin += trigHpTick;
+        trueWin += trigTrueTick;
+        unkWin += trigUnkTick;
+        depWin += trigDepTick;
+        actWin += trigActTick;
+        reqSkipWin += trigReqSkipTick;
+        reqEvalWin += trigReqEvalTick;
+        batchDeferWin += trigBatchDeferTick;
         if (totalNs > SPIKE_NS) {
             int worst = -1;
             long prevMax = 0;
             StringBuilder ss = new StringBuilder("RWX_SPIKE tick=").append(tick)
                     .append(" trigN=").append(trigFramesTick).append('/').append(trigEvalTick).append("/cb").append(cbVisitsTick)
                     .append("/lock").append(com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N)
+                    .append(" trigR=").append(trigZTick).append('/').append(trigHpTick).append('/').append(trigTrueTick)
+                    .append('/').append(trigUnkTick).append('/').append(trigDepTick).append('/').append(trigActTick)
+                    .append(" trigC=").append(trigReqSkipTick).append('/').append(trigReqEvalTick).append('/').append(trigBatchDeferTick)
                     .append(" objects=").append(objectCount)
                     .append(" gid=").append(gid)
                     .append(" total=").append(String.format("%.1f", RwxUnits.nsToMs(totalNs))).append("ms");
@@ -394,7 +525,11 @@ private static boolean onResolved;
                 .append(" frames=").append(frames)
                 .append(" gid=").append(gid)
                 .append(" trigWin=").append(trigWin).append('/').append(evalWin).append("/cb").append(cbWin)
-                .append("/lockWin=").append((com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N - lockBase) / 600L);
+                .append("/lockWin=").append((com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N - lockBase) / 600L)
+                .append(" trigRWin=").append(zWin).append('/').append(hpWin).append('/').append(trueWin)
+                .append('/').append(unkWin).append('/').append(depWin).append('/').append(actWin)
+                .append(" trigCWin=").append(reqSkipWin).append('/').append(reqEvalWin).append('/').append(batchDeferWin)
+                .append(" pathQ=").append(pathQueueLen).append('/').append(pathInFlightLen);
         // RWX：600 tick 窗口内每 tick 平均访问次数
         sb.append(" aiWin=");
         for (int i = 0; i < AI_HIT_NAMES.length; i++) {
@@ -416,6 +551,8 @@ private static boolean onResolved;
         trigWin = 0L;
         evalWin = 0L;
         cbWin = 0L;
+        zWin = 0L; hpWin = 0L; trueWin = 0L; unkWin = 0L; depWin = 0L; actWin = 0L;
+        reqSkipWin = 0L; reqEvalWin = 0L; batchDeferWin = 0L;
         lockBase = com.corrodinggames.rts.game.units.custom.logicBooleans.LogicBoolean.AbstractNumberBoolean.RWX_LOCK_N;
         frames = 0;
     }
@@ -519,7 +656,12 @@ private static boolean onResolved;
                 + " frames=" + renderFrames
                 + " gid=" + gid
                 + " draw=" + String.format("%.2f/%.1f", RwxUnits.nsToMs(renderAccNs) / renderFrames, RwxUnits.nsToMs(renderMaxNs)) + "ms"
-                + " gap=" + String.format("%.2f/%.1f", RwxUnits.nsToMs(renderGapAccNs) / renderFrames, RwxUnits.nsToMs(renderGapMaxNs)) + "ms");
+                + " gap=" + String.format("%.2f/%.1f", RwxUnits.nsToMs(renderGapAccNs) / renderFrames, RwxUnits.nsToMs(renderGapMaxNs)) + "ms"
+                // RWX：实测主指标统一用帧率（平均 FPS / 最差帧 FPS）。帧间隔 gap 与 FPS 互为倒数：
+                // fps 用窗口平均 gap 换算，fpsMin 用窗口内最大 gap（最慢一帧）换算。
+                + " fps=" + String.format("%.1f/%.1f",
+                        renderGapAccNs > 0L ? (renderFrames * 1.0e9d / renderGapAccNs) : 0.0d,
+                        renderGapMaxNs > 0L ? (1.0e9d / renderGapMaxNs) : 0.0d));
         for (int i = 0; i < RD_NAMES.length; i++) {
             sb.append(' ').append(RD_NAMES[i]).append('=')
                     .append(String.format("%.2f/%.1f", RwxUnits.nsToMs(raccNs[i]) / renderFrames, RwxUnits.nsToMs(rmaxNs[i]))).append("ms");

@@ -706,6 +706,10 @@ public final class CustomUnitConfig implements UnitType {
 
     /* JADX INFO: renamed from: fX */
     boolean hasAutoTriggerConditions;
+    /** RWX 同类合并：配置里存在恒真 autoTrigger 条件（冷却到期会集中执行整批动作）。 */
+    public boolean rwxTrigHasAlwaysTrue;
+    /** RWX 同类合并：参与同类单位冷却到期错峰分批（恒真条件 + 冷却周期足够长）。 */
+    public boolean rwxTrigBatchEligible;
 
     /* JADX INFO: renamed from: fY */
     CustomUnitCondition[] autoTriggerConditionsEveryFrame;

@@ -20,6 +20,9 @@ import java.util.Iterator;
 /* JADX INFO: renamed from: com.corrodinggames.rts.game.a.g */
 /* JADX INFO: loaded from: game-lib.jar:com/corrodinggames/rts/game/a/g.class */
 public class UnitGroup extends AIUnitGroupBase {
+    /** RWX：复用的随机目标点（getRandomPointInside 只读坐标、不长期保留）。 */
+    private final PointF rwxScratchPoint = new PointF();
+
     /* JADX INFO: renamed from: a */
     boolean isActive;
     /* JADX INFO: renamed from: b */
@@ -394,7 +397,7 @@ public class UnitGroup extends AIUnitGroupBase {
                         this.zone = findNearestZone();
                     }
                     if (this.zone != null) {
-                        PointF pointFW = this.zone.getRandomPointInside();
+                        PointF pointFW = this.zone.getRandomPointInside(this.rwxScratchPoint);
                         if (!isTileFreeForGroup(pointFW.x, pointFW.y)) {
                             this.nextMoveTimer = 100.0f;
                             setGroupName("random move: bad target");
@@ -515,7 +518,7 @@ public class UnitGroup extends AIUnitGroupBase {
                         this.zone = baseZoneCheckUnitVariableCondition;
                     }
                     if (this.zone != null) {
-                        PointF pointFW = this.zone.getRandomPointInside();
+                        PointF pointFW = this.zone.getRandomPointInside(this.rwxScratchPoint);
                         this.posX = pointFW.x;
                         this.posY = pointFW.y;
                         if (this.commandTimer > 100.0f) {
@@ -855,7 +858,7 @@ public class UnitGroup extends AIUnitGroupBase {
                                 if (randomTilePosition == null || Utility.getRandomInt(this.aiController.advancedBaseCount + 2) == 0) {
                                     for (int i2 = 0; i2 < 10; i2++) {
                                         if (randomTilePosition == null) {
-                                            PointF pointFW = baseZone.getRandomPointInside();
+                                            PointF pointFW = baseZone.getRandomPointInside(this.rwxScratchPoint);
                                             if (isTileFreeForGroup(pointFW.x, pointFW.y)) {
                                                 randomTilePosition = pointFW;
                                             }
