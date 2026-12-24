@@ -154,8 +154,8 @@ public class AnimationTrackingManager {
         for (int i = 0; i < shortValue; i++) {
             AnimationTag animationTag = gameInputStream.readAnimationTag();
             AnimationTrackingEntry animationTrackingEntryA = null;
-            if (baseUnit instanceof CustomUnit) {
-                animationTrackingEntryA = ((CustomUnit) baseUnit).unitConfig.a(animationTag);
+            if (baseUnit instanceof CustomUnit customUnit) {
+                animationTrackingEntryA = (customUnit).unitConfig.a(animationTag);
             }
             TrackingGroup trackingGroup = null;
             if (animationTrackingEntryA != null) {

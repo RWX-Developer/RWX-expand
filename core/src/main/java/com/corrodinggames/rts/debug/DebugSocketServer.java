@@ -45,31 +45,28 @@ public class DebugSocketServer implements Runnable {
         if (scriptsToRun.size() == 0) {
             return;
         }
-        new Thread(new Runnable() { // from class: com.corrodinggames.rts.a.a.1
-            @Override // java.lang.Runnable
-            public void run() {
-                for (String str : DebugSocketServer.scriptsToRun) {
-                    GameEngine.log("Running debug script:" + str);
-                    try {
-                        FileReader fileReader = new FileReader(str);
-                        BufferedReader bufferedReader = new BufferedReader(fileReader);
-                        while (true) {
-                            String line = bufferedReader.readLine();
-                            if (line == null) {
-                                break;
-                            }
-                            String strTrim = line.trim();
-                            if (!strTrim.equals(VariableScope.nullOrMissingString) && !strTrim.startsWith("#")) {
-                                GameEngine.log("Running: " + strTrim);
-                                GameEngine.log("got: " + DebugSocketServer.executeCommand("script " + strTrim).trim());
-                            }
+        new Thread(() -> {
+            for (String str : DebugSocketServer.scriptsToRun) {
+                GameEngine.log("Running debug script:" + str);
+                try {
+                    FileReader fileReader = new FileReader(str);
+                    BufferedReader bufferedReader = new BufferedReader(fileReader);
+                    while (true) {
+                        String line = bufferedReader.readLine();
+                        if (line == null) {
+                            break;
                         }
-                        bufferedReader.close();
-                        fileReader.close();
-                        GameEngine.log("End of:" + str);
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
+                        String strTrim = line.trim();
+                        if (!strTrim.equals(VariableScope.nullOrMissingString) && !strTrim.startsWith("#")) {
+                            GameEngine.log("Running: " + strTrim);
+                            GameEngine.log("got: " + DebugSocketServer.executeCommand("script " + strTrim).trim());
+                        }
                     }
+                    bufferedReader.close();
+                    fileReader.close();
+                    GameEngine.log("End of:" + str);
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
                 }
             }
         }).start();

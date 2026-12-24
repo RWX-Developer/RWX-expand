@@ -77,8 +77,7 @@ public class GameStateChecksum {
         this.totalChecksum = 0L;
         resetFields();
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit) {
                 this.totalChecksum = (long) (this.totalChecksum + (orderableUnit.posX * 1000.0f));
                 this.totalChecksum = (long) (this.totalChecksum + (orderableUnit.posY * 1000.0f));
                 this.totalChecksum = (long) (this.totalChecksum + (orderableUnit.currentHealth * 1.0f));

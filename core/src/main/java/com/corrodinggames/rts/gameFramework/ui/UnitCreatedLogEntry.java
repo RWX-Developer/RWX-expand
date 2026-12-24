@@ -22,7 +22,7 @@ class UnitCreatedLogEntry extends WarLogEntry {
     @Override // com.corrodinggames.rts.gameFramework.ui.WarLogEntry
     /* JADX INFO: renamed from: a */
     public boolean canMergeWith(WarLogEntry warLogEntry) {
-        return super.canMergeWith(warLogEntry) && (warLogEntry instanceof UnitCreatedLogEntry) && ((UnitCreatedLogEntry) warLogEntry).unitType == this.unitType;
+        return super.canMergeWith(warLogEntry) && (warLogEntry instanceof UnitCreatedLogEntry unitCreatedLogEntry) && (unitCreatedLogEntry).unitType == this.unitType;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.ui.WarLogEntry

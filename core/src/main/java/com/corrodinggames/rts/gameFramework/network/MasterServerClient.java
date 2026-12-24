@@ -109,21 +109,17 @@ public class MasterServerClient {
             ExecutorCompletionService executorCompletionService = new ExecutorCompletionService(executorServiceNewFixedThreadPool);
             ArrayList arrayList = new ArrayList();
             for (final String str : strArr) {
-                arrayList.add(executorCompletionService.submit(new Callable() { // from class: com.corrodinggames.rts.gameFramework.j.n.1
-                    @Override // java.util.concurrent.Callable
-                    /* JADX INFO: renamed from: a, reason: merged with bridge method [inline-methods] */
-                    public HttpResponseData call() {
-                        try {
-                            MasterServerClient.logInfo("Running doSingleRequest:" + str);
-                            return MasterServerClient.doSingleRequest(list, str, z);
-                        } catch (Exception e) {
-                            GameEngine.log("Error on doSingleRequest:" + str + " - " + e.getMessage());
-                            if (z2) {
-                                e.printStackTrace();
-                                return null;
-                            }
+                arrayList.add(executorCompletionService.submit(() -> {
+                    try {
+                        MasterServerClient.logInfo("Running doSingleRequest:" + str);
+                        return MasterServerClient.doSingleRequest(list, str, z);
+                    } catch (Exception e) {
+                        GameEngine.log("Error on doSingleRequest:" + str + " - " + e.getMessage());
+                        if (z2) {
+                            e.printStackTrace();
                             return null;
                         }
+                        return null;
                     }
                 }));
             }

@@ -15,11 +15,9 @@ public enum StatType {
 
     /* JADX INFO: renamed from: a */
     public int calculate(final PlayerTeam n) {
-        switch (this) {
-            default:
-            case none:
-                return 0;
-            case income: {
+        return switch (this) {
+            case none -> 0;
+            case income -> {
                 int scaledIncomeRate = n.getScaledIncomeRate();
                 for (final Resource a : Resource.f()) {
                     if (a.d()) {
@@ -30,20 +28,13 @@ public enum StatType {
                         scaledIncomeRate += (int) (b * n.b(a));
                     }
                 }
-                return scaledIncomeRate;
+                yield scaledIncomeRate;
             }
-            case armyValue: {
-                return n.teamStatistics.nonBuildingUnitValue;
-            }
-            case buildingValue: {
-                return n.teamStatistics.buildingUnitValue;
-            }
-            case totalValue: {
-                return n.teamStatistics.nonBuildingUnitValue + n.teamStatistics.buildingUnitValue;
-            }
-            case credits: {
-                return (int) n.credits;
-            }
-        }
+            case armyValue -> n.teamStatistics.nonBuildingUnitValue;
+            case buildingValue -> n.teamStatistics.buildingUnitValue;
+            case totalValue -> n.teamStatistics.nonBuildingUnitValue + n.teamStatistics.buildingUnitValue;
+            case credits -> (int) n.credits;
+            default -> 0;
+        };
     }
 }

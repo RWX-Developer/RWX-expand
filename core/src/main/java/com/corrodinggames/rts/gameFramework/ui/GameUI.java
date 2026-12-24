@@ -1057,8 +1057,7 @@ public final class GameUI extends Serializable {
                 clearCurrentAction();
                 clearSelection();
                 for (GameObject gameObject : GameObject.fastGameObjectList) {
-                    if (gameObject instanceof OrderableUnit) {
-                        OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+                    if (gameObject instanceof OrderableUnit orderableUnit) {
                         if (!orderableUnit.isDead && orderableUnit.team == gameEngine.playerTeam && orderableUnit.canAttack() && !orderableUnit.canMove() && orderableUnit.aS() && orderableUnit.transportContainer == null) {
                             selectUnit(orderableUnit);
                         }
@@ -1069,8 +1068,7 @@ public final class GameUI extends Serializable {
                 clearCurrentAction();
                 clearSelection();
                 for (GameObject gameObject2 : GameObject.fastGameObjectList) {
-                    if (gameObject2 instanceof OrderableUnit) {
-                        OrderableUnit orderableUnit2 = (OrderableUnit) gameObject2;
+                    if (gameObject2 instanceof OrderableUnit orderableUnit2) {
                         if (orderableUnit2.team == gameEngine.playerTeam && orderableUnit2.r() == UnitTypeEnum.commandCenter && !orderableUnit2.isDead && orderableUnit2.transportContainer == null) {
                             selectUnit(orderableUnit2);
                             gameEngine.centerViewpoint(orderableUnit2.posX, orderableUnit2.posY);
@@ -1226,8 +1224,7 @@ public final class GameUI extends Serializable {
                     }
                     if (inputController.aa.a()) {
                         for (GameObject gameObject3 : GameObject.fastGameObjectList) {
-                            if (gameObject3 instanceof OrderableUnit) {
-                                OrderableUnit orderableUnit3 = (OrderableUnit) gameObject3;
+                            if (gameObject3 instanceof OrderableUnit orderableUnit3) {
                                 if (orderableUnit3.isSelected) {
                                     orderableUnit3.U();
                                 }
@@ -1409,8 +1406,8 @@ public final class GameUI extends Serializable {
             }
             boolean z = false;
             for (PlayerTeam playerTeam : PlayerTeam.getTeams()) {
-                if (playerTeam instanceof AIController) {
-                    z = ((AIController) playerTeam).aiUnitManagementTimer > 0.0f;
+                if (playerTeam instanceof AIController aIController) {
+                    z = (aIController).aiUnitManagementTimer > 0.0f;
                 }
             }
             if (z) {
@@ -1970,8 +1967,8 @@ public final class GameUI extends Serializable {
         }
         this.isTooltipVisible = false;
         if (this.currentAction != null) {
-            if (this.currentAction instanceof WrapperUnitAction) {
-                WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) this.currentAction;
+            if (this.currentAction instanceof WrapperUnitAction wrapperUnitAction3) {
+                WrapperUnitAction wrapperUnitAction = wrapperUnitAction3;
                 if (wrapperUnitAction.unit != null) {
                     baseUnitF = wrapperUnitAction.unit;
                 }
@@ -2043,8 +2040,7 @@ public final class GameUI extends Serializable {
                 }
                 BaseUnit baseUnitF2 = this.interfaceRenderer.getHighestUpgradeUnitInSelection();
                 AbstractUnitAction abstractUnitAction = this.currentAction;
-                if (this.currentAction instanceof WrapperUnitAction) {
-                    WrapperUnitAction wrapperUnitAction2 = (WrapperUnitAction) abstractUnitAction;
+                if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction2) {
                     if (wrapperUnitAction2.unit != null) {
                         baseUnitF2 = wrapperUnitAction2.unit;
                     }
@@ -2164,8 +2160,8 @@ public final class GameUI extends Serializable {
                     return;
                 } else {
                     if (this.isSelectionBoxActive && !this.isInputDisabled && !shouldShowMouseCursor() && point == null) {
-                        if (this.currentAction instanceof PingMapAction) {
-                            issueMapPingCommand(f2, f3, point, (PingMapAction) this.currentAction);
+                        if (this.currentAction instanceof PingMapAction pingMapAction2) {
+                            issueMapPingCommand(f2, f3, point, pingMapAction2);
                         } else {
                             GameEngine.logColored("orderBuildingSpecialAction is not a PingMapAction, it is: " + this.currentAction.getClass().getName());
                         }
@@ -2331,8 +2327,8 @@ public final class GameUI extends Serializable {
             if (BuildPreview.isUnitOverBlueprint(instance.playerTeam, y, this.buildQueueId)) {
                 string = "{0}";
             }
-            if (this.getSelectedUnitCount() == 1 && f != null && f instanceof OrderableUnit) {
-                final OrderableUnit orderableUnit3 = (OrderableUnit) f;
+            if (this.getSelectedUnitCount() == 1 && f != null && f instanceof OrderableUnit orderableUnit6) {
+                final OrderableUnit orderableUnit3 = orderableUnit6;
                 if (!orderableUnit3.canExecuteMovementCommands()) {
                     final float float5 = Utility.distanceSq(orderableUnit3.posX, orderableUnit3.posY, y.posX, y.posY);
                     final float float6 = orderableUnit3.f(y.r());
@@ -2451,8 +2447,8 @@ public final class GameUI extends Serializable {
                                 commandForSelectedUnits2.isQueued = true;
                             }
                             OrderableUnit firstControllableSelectedUnit = this.getFirstControllableSelectedUnit();
-                            if (this.currentAction instanceof WrapperUnitAction) {
-                                final OrderableUnit b13 = ((WrapperUnitAction) this.currentAction).unit;
+                            if (this.currentAction instanceof WrapperUnitAction wrapperUnitAction4) {
+                                final OrderableUnit b13 = (wrapperUnitAction4).unit;
                                 commandForSelectedUnits2.addUnitToCommand(b13);
                                 firstControllableSelectedUnit = b13;
                             } else {
@@ -2760,8 +2756,7 @@ public final class GameUI extends Serializable {
                     break;
                 }
                 GameObject gameObject = (GameObject) it.next();
-                if (gameObject instanceof OrderableUnit) {
-                    OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+                if (gameObject instanceof OrderableUnit orderableUnit) {
                     if (!orderableUnit.isSelected) {
                         continue;
                     } else {
@@ -2800,8 +2795,7 @@ public final class GameUI extends Serializable {
                     break;
                 }
                 GameObject gameObject2 = (GameObject) it2.next();
-                if (gameObject2 instanceof OrderableUnit) {
-                    OrderableUnit orderableUnit2 = (OrderableUnit) gameObject2;
+                if (gameObject2 instanceof OrderableUnit orderableUnit2) {
                     if (!orderableUnit2.isSelected) {
                         continue;
                     } else {
@@ -2857,8 +2851,7 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: a */
     void addSelectedUnitsToCommand(Command command) {
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit)) {
                     command.addUnitToCommand(orderableUnit);
                 }
@@ -2870,16 +2863,14 @@ public final class GameUI extends Serializable {
     public PlayerTeam getSelectedUnitsTeam() {
         GameEngine gameEngine = GameEngine.getInstance();
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.team == gameEngine.playerTeam) {
                     return orderableUnit.team;
                 }
             }
         }
         for (BaseUnit baseUnit2 : this.selectedUnitsList) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit2) {
                 if (canControlUnit(orderableUnit2)) {
                     return orderableUnit2.team;
                 }
@@ -2891,8 +2882,8 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: s */
     public OrderableUnit getFirstSelectedUnit() {
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                return (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit1) {
+                return orderableUnit1;
             }
         }
         return null;
@@ -2901,8 +2892,7 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: t */
     public OrderableUnit getFirstControllableSelectedUnit() {
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (canControlUnit(orderableUnit)) {
                     return orderableUnit;
                 }
@@ -2914,16 +2904,16 @@ public final class GameUI extends Serializable {
     /* JADX WARN: Multi-variable type inference failed */
     /* JADX INFO: renamed from: a */
     void setActionCommandTarget(final Command e, final AbstractUnitAction s, final boolean boolean3) {
-        if (s instanceof WrapperUnitAction) {
-            e.addUnitToCommand(((WrapperUnitAction) s).unit);
+        if (s instanceof WrapperUnitAction wrapperUnitAction) {
+            e.addUnitToCommand((wrapperUnitAction).unit);
             return;
         }
         final ActionId actionId = s.getActionId();
         OrderableUnit targetUnit = null;
         int n = -99;
         for (final GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                final OrderableUnit am = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit3) {
+                final OrderableUnit am = orderableUnit3;
                 if (!am.isSelected || !this.canControlUnit(am)) {
                     continue;
                 }
@@ -2932,8 +2922,8 @@ public final class GameUI extends Serializable {
                     continue;
                 }
                 int a = 0;
-                if (am instanceof FactoryQueueInterface) {
-                    a = ((FactoryQueueInterface) am).a(actionId, true);
+                if (am instanceof FactoryQueueInterface factoryQueueInterface) {
+                    a = (factoryQueueInterface).a(actionId, true);
                     if (targetUnit != null) {
                         if (!boolean3) {
                             if (a >= n) {
@@ -2956,8 +2946,7 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: a */
     boolean hasInvalidActionTarget(AbstractUnitAction abstractUnitAction, float f, float f2) {
         AbstractUnitAction abstractUnitActionA;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             OrderableUnit orderableUnit = wrapperUnitAction.unit;
             AbstractUnitAction abstractUnitActionP_ = wrapperUnitAction.p_();
             boolean z = false;
@@ -2968,8 +2957,7 @@ public final class GameUI extends Serializable {
         }
         boolean z2 = false;
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit2) {
                 if (orderableUnit2.isSelected && canControlUnit(orderableUnit2) && (abstractUnitActionA = orderableUnit2.validateActionId(abstractUnitAction.getActionId())) != null && abstractUnitActionA.b(orderableUnit2) && abstractUnitActionA.canAfford((BaseUnit) orderableUnit2, true)) {
                     if (!orderableUnit2.a(abstractUnitActionA, f, f2)) {
                         z2 = true;
@@ -2988,14 +2976,13 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: a */
     void setActionCommandTargets(Command command, AbstractUnitAction abstractUnitAction) {
         AbstractUnitAction abstractUnitActionA;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            command.addUnitToCommand(((WrapperUnitAction) abstractUnitAction).unit);
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction1) {
+            command.addUnitToCommand((wrapperUnitAction1).unit);
             return;
         }
         ActionId actionId = abstractUnitAction.getActionId();
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null && abstractUnitActionA.b(orderableUnit)) {
                     command.addUnitToCommand(orderableUnit);
                 }
@@ -3006,14 +2993,12 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: a */
     public boolean canAffordActionForSelectedUnits(AbstractUnitAction abstractUnitAction, boolean z) {
         AbstractUnitAction abstractUnitActionA;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             return wrapperUnitAction.canAfford((BaseUnit) wrapperUnitAction.unit, true);
         }
         ActionId actionId = abstractUnitAction.getActionId();
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null && abstractUnitActionA.canAfford(orderableUnit, z)) {
                     return true;
                 }
@@ -3029,13 +3014,11 @@ public final class GameUI extends Serializable {
         if (abstractUnitAction.isLockedAndDisabled()) {
             return false;
         }
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             return wrapperUnitAction.isTargetingGround((BaseUnit) wrapperUnitAction.unit);
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null && abstractUnitActionA.isTargetingGround((BaseUnit) orderableUnit)) {
                     return true;
                 }
@@ -3047,14 +3030,12 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: b */
     public boolean canUpgradeActionForSelectedUnits(AbstractUnitAction abstractUnitAction) {
         AbstractUnitAction abstractUnitActionA;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             return wrapperUnitAction.b(wrapperUnitAction.unit);
         }
         ActionId actionId = abstractUnitAction.getActionId();
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null && abstractUnitActionA.b(orderableUnit)) {
                     return true;
                 }
@@ -3067,14 +3048,12 @@ public final class GameUI extends Serializable {
     public boolean isActionUnavailableForSelectedUnits(AbstractUnitAction abstractUnitAction) {
         AbstractUnitAction abstractUnitActionA;
         boolean z = false;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             return wrapperUnitAction.isNotAvailable(wrapperUnitAction.unit);
         }
         ActionId actionId = abstractUnitAction.getActionId();
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null) {
                     if (!abstractUnitActionA.isNotAvailable(orderableUnit)) {
                         return false;
@@ -3093,14 +3072,12 @@ public final class GameUI extends Serializable {
     public String getActionIcon(AbstractUnitAction abstractUnitAction) {
         AbstractUnitAction abstractUnitActionA;
         String icon;
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             return wrapperUnitAction.getIcon(wrapperUnitAction.unit);
         }
         ActionId actionId = abstractUnitAction.getActionId();
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null && abstractUnitActionA.isNotAvailable(orderableUnit) && (icon = abstractUnitActionA.getIcon(orderableUnit)) != null) {
                     return icon;
                 }
@@ -3111,8 +3088,7 @@ public final class GameUI extends Serializable {
 
     /* JADX INFO: renamed from: e */
     public UnitList getUnitsForAction(AbstractUnitAction abstractUnitAction) {
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             this.tempUnitList.clear();
             if (wrapperUnitAction.unit != null) {
                 this.tempUnitList.add(wrapperUnitAction.unit);
@@ -3130,8 +3106,7 @@ public final class GameUI extends Serializable {
         String str = null;
         boolean z = false;
         for (BaseUnit baseUnit : unitsForAction) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (canControlUnit(orderableUnit) && (abstractUnitActionA = orderableUnit.validateActionId(actionId)) != null) {
                     if (abstractUnitActionA.getPrice() != null && !abstractUnitActionA.getPrice().b(orderableUnit)) {
                         String strA = abstractUnitActionA.getPrice().a((BaseUnit) orderableUnit, 4, true);
@@ -3156,8 +3131,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (!orderableUnit.isSelected) {
                     continue;
                 } else {
@@ -3186,8 +3160,7 @@ public final class GameUI extends Serializable {
     /* JADX INFO: renamed from: a */
     public boolean playCommandSoundForSelectedUnits(CommandType commandType) {
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (canControlUnit(orderableUnit) && playCommandSoundForUnit(commandType, orderableUnit)) {
                     return true;
                 }
@@ -3198,8 +3171,7 @@ public final class GameUI extends Serializable {
 
     /* JADX INFO: renamed from: a */
     public boolean playCommandSoundForUnit(CommandType commandType, BaseUnit baseUnit) {
-        if (baseUnit instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+        if (baseUnit instanceof OrderableUnit orderableUnit) {
             if ((commandType == CommandType.attack || commandType == CommandType.move) && !GameEngine.hasTimeElapsed(this.lastActionConfirmTime, 1000L)) {
                 return true;
             }
@@ -3759,8 +3731,7 @@ public final class GameUI extends Serializable {
     public void selectUnitsInArea(float x, float y, float radius) {
         GameEngine gameEngine = GameEngine.getInstance();
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof BaseUnit) {
-                BaseUnit baseUnit = (BaseUnit) gameObject;
+            if (gameObject instanceof BaseUnit baseUnit) {
                 if (!baseUnit.isDead && baseUnit.transportContainer == null && baseUnit.team == gameEngine.playerTeam && Utility.distanceSq(x, y, baseUnit.posX, baseUnit.posY - baseUnit.posZ) < radius * radius) {
                     selectUnit(baseUnit);
                 }
@@ -3773,8 +3744,7 @@ public final class GameUI extends Serializable {
         this.lastSelectedUnit = null;
         GameEngine gameEngine = GameEngine.getInstance();
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof BaseUnit) {
-                BaseUnit baseUnit2 = (BaseUnit) gameObject;
+            if (gameObject instanceof BaseUnit baseUnit2) {
                 if (!baseUnit2.isDead && baseUnit2.transportContainer == null && baseUnit2.team == baseUnit.team && baseUnit2.isVisibleOnScreen() && GameInterfaceRenderer.isActionVisibleForSelection(baseUnit2, baseUnit) && (baseUnit2.team == gameEngine.playerTeam || baseUnit2.isVisibleToLocalPlayer())) {
                     selectUnit(baseUnit2);
                 }
@@ -3786,8 +3756,8 @@ public final class GameUI extends Serializable {
     public void clearSelection() {
         this.lastSelectedUnit = null;
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof BaseUnit) {
-                ((BaseUnit) gameObject).isSelected = false;
+            if (gameObject instanceof BaseUnit baseUnit1) {
+                (baseUnit1).isSelected = false;
             }
         }
         this.selectedUnitCount = 0;
@@ -3875,8 +3845,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit)) {
                     return true;
                 }
@@ -3891,8 +3860,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && canControlUnit(orderableUnit) && orderableUnit.canAttack()) {
                     return true;
                 }
@@ -3907,8 +3875,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && orderableUnit.aS() && canControlUnit(orderableUnit)) {
                     return true;
                 }
@@ -3923,8 +3890,7 @@ public final class GameUI extends Serializable {
             return true;
         }
         for (BaseUnit baseUnit : this.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && !orderableUnit.i()) {
                     return false;
                 }
@@ -3954,8 +3920,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit2 : this.selectedUnitsList) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && orderableUnit != baseUnit && canControlUnit(orderableUnit) && baseUnit.d(orderableUnit, false)) {
                     return true;
                 }
@@ -3970,8 +3935,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit2 : this.selectedUnitsList) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && orderableUnit != baseUnit && canControlUnit(orderableUnit) && orderableUnit.d(baseUnit, false)) {
                     return true;
                 }
@@ -3986,8 +3950,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit2 : this.selectedUnitsList) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && orderableUnit != baseUnit && canControlUnit(orderableUnit) && orderableUnit.canRepairTarget(baseUnit)) {
                     return true;
                 }
@@ -4002,8 +3965,7 @@ public final class GameUI extends Serializable {
             return false;
         }
         for (BaseUnit baseUnit2 : this.selectedUnitsList) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && orderableUnit != baseUnit && canControlUnit(orderableUnit) && PathfindingUtils.a(orderableUnit, baseUnit)) {
                     return true;
                 }

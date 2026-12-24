@@ -3621,12 +3621,9 @@ public final class NetworkEngine {
             @Override // com.corrodinggames.rts.gameFramework.ui.widgets.UIEventHandler
             public boolean handleEvent(UIEvent uIEvent) {
                 menuDialogA.removeFromParent();
-                gameEngine.queueGameThreadTask(new Runnable() { // from class: com.corrodinggames.rts.gameFramework.j.ad.5.1
-                    @Override // java.lang.Runnable
-                    public void run() {
-                        NetworkEngine.this.disconnectNetworking("already disconnected");
-                        gameEngine.gameUI.interfaceRenderer.restartMission();
-                    }
+                gameEngine.queueGameThreadTask(() -> { // from class: com.corrodinggames.rts.gameFramework.j.ad.5.1
+                    NetworkEngine.this.disconnectNetworking("already disconnected");
+                    gameEngine.gameUI.interfaceRenderer.restartMission();
                 });
                 return true;
             }
@@ -5556,35 +5553,32 @@ public final class NetworkEngine {
         } else if (arrayList.size() == 0) {
             GameEngine.log("startJoinServerInternalThread: no servers");
         } else {
-            this.socketConnector = a((String) arrayList.get(0), false, new Runnable() { // from class: com.corrodinggames.rts.gameFramework.j.ad.8
-                @Override // java.lang.Runnable
-                public void run() {
-                    GameEngine gameEngine = GameEngine.getInstance();
-                    GameEngine.log("startJoinServerInternalThread callback");
-                    SocketConnector socketConnector = NetworkEngine.this.socketConnector;
-                    NetworkEngine.this.socketConnector = null;
-                    if (socketConnector == null) {
-                        GameEngine.log("startJoinServerInternalThread callback gameConnector==null");
+            this.socketConnector = a((String) arrayList.get(0), false, () -> { // from class: com.corrodinggames.rts.gameFramework.j.ad.8
+                GameEngine gameEngine = GameEngine.getInstance();
+                GameEngine.log("startJoinServerInternalThread callback");
+                SocketConnector socketConnector = NetworkEngine.this.socketConnector;
+                NetworkEngine.this.socketConnector = null;
+                if (socketConnector == null) {
+                    GameEngine.log("startJoinServerInternalThread callback gameConnector==null");
+                    return;
+                }
+                if (socketConnector.errorMessage != null) {
+                    GameEngine.log("startJoinServerInternalThread failed to connect: " + socketConnector.errorMessage);
+                    if (z) {
+                        gameEngine.networkEngine.disconnectNetworking("Reconnect failed: " + socketConnector.errorMessage);
+                        NetworkEngine.this.b("Reconnect failed", "reconnect failed");
+                        gameEngine.setPendingMessageBox("Reconnect failed", "Reconnect failed: " + socketConnector.errorMessage);
+                        gameEngine.alert("Reconnect failed: " + socketConnector.errorMessage);
                         return;
                     }
-                    if (socketConnector.errorMessage != null) {
-                        GameEngine.log("startJoinServerInternalThread failed to connect: " + socketConnector.errorMessage);
-                        if (z) {
-                            gameEngine.networkEngine.disconnectNetworking("Reconnect failed: " + socketConnector.errorMessage);
-                            NetworkEngine.this.b("Reconnect failed", "reconnect failed");
-                            gameEngine.setPendingMessageBox("Reconnect failed", "Reconnect failed: " + socketConnector.errorMessage);
-                            gameEngine.alert("Reconnect failed: " + socketConnector.errorMessage);
-                            return;
-                        }
-                        return;
-                    }
-                    try {
-                        gameEngine.networkEngine.disconnectNetworking("starting new");
-                        gameEngine.networkEngine.a(socketConnector.connectedSocket);
-                    } catch (Exception e) {
-                        gameEngine.showMessageBox(e.getMessage(), "Connection failed");
-                        e.printStackTrace();
-                    }
+                    return;
+                }
+                try {
+                    gameEngine.networkEngine.disconnectNetworking("starting new");
+                    gameEngine.networkEngine.a(socketConnector.connectedSocket);
+                } catch (Exception e) {
+                    gameEngine.showMessageBox(e.getMessage(), "Connection failed");
+                    e.printStackTrace();
                 }
             });
         }

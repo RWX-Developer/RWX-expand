@@ -152,7 +152,7 @@ class SlickGameSession(
                     createdContainer.start()
                 } catch (error: Throwable) {
                     handleRendererStartupError(error)
-                    handleMapError(request.loadingPath.orEmpty(), error)
+                    handleMapError(request.loadingPath.orEmpty(), error, request.sessionToken)
                 } finally {
                     // Linux JAWT surfaces retain their creator thread's JNIEnv, so release before this thread exits.
                     runCatching { containerToDestroy?.destroy() }
@@ -206,7 +206,7 @@ class SlickGameSession(
             initialRequest = request,
             onTextInputRequest = textInputBridge::deliver,
             onMapReady = ::handleMapReady,
-            onMapError = ::handleMapError,
+            onMapError = { mapPath, error, sessionToken -> handleMapError(mapPath, error, sessionToken) },
             onLoadingStatus = ::handleLoadingStatus,
         )
     private fun configureLwjgl2Natives() {
@@ -262,7 +262,7 @@ class SlickGameSession(
         beginRendererMapPreparation(requestedMapPath)
         prepareRendererRequest(
             viewport,
-            SlickSessionRequest.Map(requestedMapPath),
+            SlickSessionRequest.Map(requestedMapPath, loadState.sessionToken),
         )
         startSlickGameIfNeeded()
     }
@@ -273,7 +273,7 @@ class SlickGameSession(
         beginRendererMapPreparation(requestedSaveName)
         prepareRendererRequest(
             viewport,
-            SlickSessionRequest.SavedGame(requestedSaveName),
+            SlickSessionRequest.SavedGame(requestedSaveName, loadState.sessionToken),
         )
         startSlickGameIfNeeded()
     }
@@ -287,7 +287,7 @@ class SlickGameSession(
         )
         prepareRendererRequest(
             viewport,
-            SlickSessionRequest.MapSnapshotRequest(snapshot),
+            SlickSessionRequest.MapSnapshotRequest(snapshot, loadState.sessionToken),
         )
         startSlickGameIfNeeded()
     }
@@ -301,7 +301,7 @@ class SlickGameSession(
         )
         prepareRendererRequest(
             viewport,
-            SlickSessionRequest.BattleRoom(config),
+            SlickSessionRequest.BattleRoom(config, loadState.sessionToken),
         )
         startSlickGameIfNeeded()
     }
@@ -408,11 +408,14 @@ class SlickGameSession(
      * 这里只把引擎状态重置交给渲染线程执行，保留渲染器本身。
      */
     override fun prepareForNewSession() {
-        if (activeGame() == null) {
-            super.prepareForNewSession()
+        // 旧请求（同地图/同房间配置）必须彻底失效，否则新对局会被 requestState 的去重逻辑吞掉。
+        requestState.clearRequest()
+        val activeGame = activeGame()
+        if (activeGame == null) {
+            clearSessionStateForNewSession()
             return
         }
-        runEngineCommand("prepare slick new session") { engine ->
+        val resetCompleted = runEngineCommand("prepare slick new session") { engine ->
             runCatching { engine.networkEngine?.disconnectNetworking("new session") }
             engine.hasLoadedLevel = false
             engine.isMenuBackgroundMap = false
@@ -423,11 +426,24 @@ class SlickGameSession(
             engine.gameTimeMillis = 0
             engine.networkEngine?.nextBlockingFrame = 0
             engine.networkEngine?.frameUpdateBlocked = false
-            null
+            activeGame.resetForNewSession()
+            true
+        } == true
+        // 只做会话级状态复位；引擎字段只能由渲染线程改，不能再走 super.discardRunningGame()。
+        clearSessionStateForNewSession()
+        if (!resetCompleted && activeGame() === activeGame) {
+            logger.warn {
+                "Prepare slick new session command did not complete on the render thread; " +
+                        "the next load will reset the engine state"
+            }
         }
-        // 只做会话级状态复位；不能走本类的 discardRunningGame()（它会连渲染器一起停掉）。
-        super.discardRunningGame()
     }
+
+    override fun hasRetainedGame(): Boolean =
+        super.hasRetainedGame() || activeGame()?.isRunningBattleGame() == true
+
+    override fun hasProtectedGameForModReload(): Boolean =
+        super.hasProtectedGameForModReload() || activeGame()?.isRunningBattleGame() == true
 
     override fun discardRunningGame() {
         super.discardRunningGame()
@@ -438,7 +454,10 @@ class SlickGameSession(
         return loadingStatusTracker.mergeWith(super.loadingStatus())
     }
 
-    override suspend fun requestReloadTransfer(): Boolean {
+    override suspend fun requestReloadTransfer(protectRunningGame: Boolean): Boolean {
+        if (protectRunningGame && hasProtectedGameForModReload()) {
+            return deferModReloadForProtectedGame()
+        }
         val activeCanvas = SlickCanvasHost.gameCanvas()
         val exposedCanvasForReload = activeCanvas != null && !activeCanvas.isShowing
         val activeGame = activeGame() ?: return false
@@ -451,6 +470,8 @@ class SlickGameSession(
         }
         try {
             request.await()
+            // 立即重载已经应用了当前模组选择，之前排队的延迟重载不应再在下一局重复执行。
+            clearPendingModReload()
         } finally {
             modReloadInProgress = false
             if (!request.isCompleted) {
@@ -470,7 +491,14 @@ class SlickGameSession(
 
     override fun <T> runEngineCommand(label: String, command: (GameEngine) -> T?): T? {
         val activeGame = routedEngineCommandTarget() ?: return super.runEngineCommand(label, command)
-        return activeGame.awaitEngineCommand(label, ENGINE_COMMAND_TIMEOUT_MILLIS, command)
+        // 延迟的模组重载会在下一个引擎命令里执行（stopAndReset + applyMods 要数秒），
+        // 2 秒超时会把“命令其实已经跑完”误报成失败，前端随即弹出 Unable to prepare battle room。
+        val timeoutMillis = if (hasPendingModReload()) {
+            MOD_RELOAD_ENGINE_COMMAND_TIMEOUT_MILLIS
+        } else {
+            ENGINE_COMMAND_TIMEOUT_MILLIS
+        }
+        return activeGame.awaitEngineCommand(label, timeoutMillis, command)
     }
 
     override fun postEngineCommand(label: String, command: (GameEngine) -> Unit) {
@@ -591,9 +619,9 @@ class SlickGameSession(
 
         lastSlickViewport = normalizedViewport
         lastViewport = normalizedViewport
-        requestState.replace(SlickSessionRequest.StartedGame(mapPath))
         clearFrameSnapshot()
         beginRendererStartedGamePreparation(mapPath)
+        requestState.replace(SlickSessionRequest.StartedGame(mapPath, loadState.sessionToken))
         logger.info { "Adopting started battle room in embedded Slick renderer: $mapPath" }
         startSlickGameIfNeeded()
         return true
@@ -615,11 +643,11 @@ class SlickGameSession(
 
     override fun prepareReplayAsync(replayName: String, viewport: Viewport) {
         val requestedReplayName = replayName.takeIf { it.isNotBlank() } ?: return
+        beginRendererStandalonePreparation(requestedReplayName)
         prepareRendererRequest(
             viewport,
-            SlickSessionRequest.Replay(requestedReplayName),
+            SlickSessionRequest.Replay(requestedReplayName, loadState.sessionToken),
         )
-        beginRendererStandalonePreparation(requestedReplayName)
         startSlickGameIfNeeded()
     }
 
@@ -658,19 +686,22 @@ class SlickGameSession(
         val pendingMapSnapshot = preparation.mapSnapshot
         val pendingBattleRoomConfig = preparation.battleRoomConfig
         val pendingMapPath = preparation.mapPath
+        val sessionToken = preparation.sessionToken
         if (pendingMapSnapshot == null && pendingMapPath == null) {
             val desired = requestState.desired
             val preservesStandaloneRequest = desired is SlickSessionRequest.MenuBackground ||
                     desired is SlickSessionRequest.Replay ||
                     desired is SlickSessionRequest.SavedGame ||
-                    desired is SlickSessionRequest.StartedGame
+                    desired is SlickSessionRequest.StartedGame ||
+                    desired is SlickSessionRequest.BattleRoom ||
+                    desired is SlickSessionRequest.MapSnapshotRequest
             if (preservesStandaloneRequest) {
                 return
             }
             val activeMapPath = runningMapPath()
                 ?.takeIf { it.isNotBlank() && isMapLoaded(it) }
                 ?: return
-            requestState.synchronize(SlickSessionRequest.Map(activeMapPath))
+            requestState.synchronize(SlickSessionRequest.Map(activeMapPath, sessionToken))
             return
         }
         val sessionMapPath = pendingMapSnapshot?.mapPath
@@ -678,11 +709,15 @@ class SlickGameSession(
             ?: return
         val desiredRequest = requestState.desired
         val request = when {
-            pendingMapSnapshot != null -> SlickSessionRequest.MapSnapshotRequest(pendingMapSnapshot)
-            pendingBattleRoomConfig != null -> SlickSessionRequest.BattleRoom(pendingBattleRoomConfig)
+            pendingMapSnapshot != null -> SlickSessionRequest.MapSnapshotRequest(pendingMapSnapshot, sessionToken)
+            pendingBattleRoomConfig != null -> SlickSessionRequest.BattleRoom(pendingBattleRoomConfig, sessionToken)
             desiredRequest is SlickSessionRequest.SavedGame &&
-                    desiredRequest.saveName == sessionMapPath -> desiredRequest
-            else -> SlickSessionRequest.Map(sessionMapPath)
+                    desiredRequest.saveName == sessionMapPath &&
+                    desiredRequest.sessionToken == sessionToken -> desiredRequest
+            desiredRequest is SlickSessionRequest.Replay &&
+                    desiredRequest.replayName == sessionMapPath &&
+                    desiredRequest.sessionToken == sessionToken -> desiredRequest
+            else -> SlickSessionRequest.Map(sessionMapPath, sessionToken)
         }
         if (requestState.synchronize(request)) {
             clearFrameSnapshot()
@@ -737,7 +772,7 @@ class SlickGameSession(
         }
     }
 
-    private fun handleMapReady(mapPath: String) {
+    private fun handleMapReady(mapPath: String, sessionToken: Long) {
         // RWX：不能只看 requestState.dispatched。加载菜单背景的 74 秒里玩家一点菜单，
         // desired/dispatched 就可能已经切到战斗地图；等 menu3 真正 ready 时这里会被误判成
         // 战斗地图就绪，CoreUiEventQueue 永远收不到 menuBackgroundReady，表现就是卡在加载页。
@@ -757,8 +792,8 @@ class SlickGameSession(
             SlickCanvasHost.nudgePresentation()
             return
         }
-        markRendererMapReady(mapPath, viewport)
-        logger.info { "Embedded Slick map ready: $mapPath" }
+        markRendererMapReady(mapPath, viewport, sessionToken)
+        logger.info { "Embedded Slick map ready: $mapPath (sessionToken=$sessionToken)" }
         // 就绪之后主动多读几帧合成结果：快照面板（暂停页、后台战局）拿到的才是当前画面，
         // 不是退出上一幕时留下的残影。
         activeGame()?.armCompositedCapture()
@@ -798,7 +833,7 @@ class SlickGameSession(
         io.github.rwx.probe.RwxFullProbe.out("RWX_LOAD_TOTAL total=${totalMs}ms lines=$loadTraceLines map=$mapPath")
     }
 
-    private fun handleMapError(mapPath: String, error: Throwable) {
+    private fun handleMapError(mapPath: String, error: Throwable, sessionToken: Long = 0L) {
         val dispatchedRequest = requestState.dispatched
         val failedMapPath = mapPath.takeIf { it.isNotBlank() } ?: dispatchedRequest?.loadingPath
         val engineMenuBackground = runCatching {
@@ -814,7 +849,7 @@ class SlickGameSession(
         if (failedMenuBackground) {
             markRendererMenuBackgroundError(MENU_BACKGROUND_REQUEST, error)
         } else if (failedMapPath != null) {
-            markRendererMapError(failedMapPath, error)
+            markRendererMapError(failedMapPath, error, sessionToken)
         }
         logger.error(error) { "Embedded Slick map load failed: ${mapPath.ifBlank { "<unknown>" }}" }
     }
@@ -872,6 +907,7 @@ class SlickGameSession(
 
 private const val MENU_BACKGROUND_REQUEST = "<menu-background>"
 private const val ENGINE_COMMAND_TIMEOUT_MILLIS = 2_000L
+private const val MOD_RELOAD_ENGINE_COMMAND_TIMEOUT_MILLIS = 120_000L
 private const val EXIT_FRAME_SNAPSHOT_TIMEOUT_MILLIS = 150L
 private const val RENDER_THREAD_JOIN_TIMEOUT_MILLIS = 2_000L
 private const val SLICK_CANVAS_INSTALL_TIMEOUT_MILLIS = 15_000L

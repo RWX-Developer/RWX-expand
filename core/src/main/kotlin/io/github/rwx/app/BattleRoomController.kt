@@ -69,7 +69,7 @@ internal class BattleRoomController(
         map: MapEntry,
         sandbox: Boolean = false,
         returnScreen: AppScreen = AppScreen.LevelSelect,
-    ) {
+    ): Boolean {
         beginRoom()
         selectedMap = map
         this.returnScreen = returnScreen
@@ -90,10 +90,11 @@ internal class BattleRoomController(
             }
         }
         if (prepareLocalSinglePlayerRoom(newConfig)) {
-            return
+            return true
         }
         roomOpen = false
         showUnavailableDialog("Unable to prepare battle room")
+        return false
     }
 
     fun prepareSandboxGame(): Boolean {
@@ -103,12 +104,11 @@ internal class BattleRoomController(
             return false
         }
         selectedMode = LevelSelectMode.Skirmish
-        prepareForMap(
+        return prepareForMap(
             map = map,
             sandbox = true,
             returnScreen = AppScreen.MainMenu,
         )
-        return true
     }
 
     fun closeRoom(): AppScreen {

@@ -502,21 +502,21 @@ public class MissionEngine extends Serializable {
                 if (integerProperty != null) {
                     k.credits = integerProperty;
                 }
-                if (mapObject.getDescription("basicAI") != null && instance.isSinglePlayerGame() && k instanceof AIController) {
+                if (mapObject.getDescription("basicAI") != null && instance.isSinglePlayerGame() && k instanceof AIController aIController) {
                     GameEngine.logColored("Using basic AI:" + int1 + " by map request");
-                    ((AIController) k).isAggressive = true;
+                    (aIController).isAggressive = true;
                 }
                 final String description4 = mapObject.getDescription("lockAiDifficulty");
-                if (description4 != null && k instanceof AIController) {
+                if (description4 != null && k instanceof AIController aIController2) {
                     GameEngine.logColored("Locking lockAiDifficulty:" + int1 + " by map request to: " + description4);
-                    final AIController aiController = (AIController) k;
+                    final AIController aiController = aIController2;
                     aiController.teamPingTime = Integer.parseInt(description4);
                     aiController.isTeamLocked = true;
                     instance.networkEngine.updateAiTeamNames();
                 }
-                if (mapObject.getDescription("disabledAI") != null && instance.isSinglePlayerGame() && k instanceof AIController) {
+                if (mapObject.getDescription("disabledAI") != null && instance.isSinglePlayerGame() && k instanceof AIController aIController3) {
                     GameEngine.logColored("Disabling AI:" + int1 + " by map request");
-                    ((AIController) k).canBuild = true;
+                    (aIController3).canBuild = true;
                 }
                 final String description5 = mapObject.getDescription("allyGroup");
                 if (description5 != null && instance.isSinglePlayerGame()) {

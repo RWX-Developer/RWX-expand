@@ -22,8 +22,8 @@ class PaintSizeTracker {
     void a() {
         float screenPixels = this.c.toScreenPixels(this.textSize);
         if (this.paint.k() != screenPixels) {
-            if (this.paint instanceof GamePaint) {
-                ((GamePaint) this.paint).c(screenPixels);
+            if (this.paint instanceof GamePaint gamePaint) {
+                (gamePaint).c(screenPixels);
             } else {
                 this.paint.b(screenPixels);
             }

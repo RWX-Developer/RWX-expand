@@ -260,8 +260,7 @@ public class Dropship extends AirUnit implements TransportUnitInterface {
                         baseUnit.rotationSpeed = this.rotationSpeed + 180.0f;
                         baseUnit.attackTargetUnit = this;
                         baseUnit.bS = 45.0f;
-                        if (baseUnit instanceof OrderableUnit) {
-                            OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+                        if (baseUnit instanceof OrderableUnit orderableUnit) {
                             orderableUnit.clearAllWaypoints();
                             orderableUnit.appendMoveWaypoint(this.posX + (Utility.fastCos(this.rotationSpeed) * (-66.0f)), this.posY + (Utility.fastSin(this.rotationSpeed) * (-66.0f)));
                         }

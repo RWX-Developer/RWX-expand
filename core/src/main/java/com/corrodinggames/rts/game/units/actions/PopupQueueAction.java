@@ -30,7 +30,7 @@ public abstract class PopupQueueAction extends AbstractUnitAction {
     /* JADX INFO: renamed from: p */
     public float getProgress(BaseUnit baseUnit) {
         Projectile projectileDw;
-        if (!(baseUnit instanceof FactoryQueueInterface) || (projectileDw = ((FactoryQueueInterface) baseUnit).dw()) == null || !matchesActionId(projectileDw.j)) {
+        if (!(baseUnit instanceof FactoryQueueInterface factoryQueueInterface) || (projectileDw = (factoryQueueInterface).dw()) == null || !matchesActionId(projectileDw.j)) {
             return -1.0f;
         }
         float f = projectileDw.m;

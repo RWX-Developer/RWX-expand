@@ -146,8 +146,8 @@ public final class MapTile {
                     }
                     UnitType unitTypeC = CustomUnitConfig.c(customUnitConfigFindConfigByName);
                     if (unitTypeC != null) {
-                        if (unitTypeC instanceof CustomUnitConfig) {
-                            customUnitConfigFindConfigByName = (CustomUnitConfig) unitTypeC;
+                        if (unitTypeC instanceof CustomUnitConfig customUnitConfig) {
+                            customUnitConfigFindConfigByName = customUnitConfig;
                         } else {
                             GameEngine.logColored("replacement not a custom unit:" + unitTypeC.getUnitTypeDescriptionShort());
                         }

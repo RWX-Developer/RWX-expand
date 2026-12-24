@@ -1746,6 +1746,14 @@ object I18n {
                 ),
             )
         ) {
+            val deferred = entry(
+                key = "mods.reload.deferred",
+                translations = linkedMapOf(
+                    "en" to "Mods saved; they will take effect when the next game starts",
+                    "zh-CN" to "模组已保存，将在下一局开始时生效",
+                ),
+            )
+
             val done = entry(
                 key = "mods.reload.done",
                 translations = linkedMapOf(

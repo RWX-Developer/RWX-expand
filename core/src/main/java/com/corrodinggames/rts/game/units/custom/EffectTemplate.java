@@ -286,10 +286,10 @@ public class EffectTemplate {
         effectCreateEffectInternal.lightingColorFilter = this.cachedMultiplyAddColorFilter;
         if (this.teamColorRatio != 0.0f && gameObject != null) {
             PlayerTeam playerTeam = null;
-            if (gameObject instanceof BaseUnit) {
-                playerTeam = ((BaseUnit) gameObject).team;
+            if (gameObject instanceof BaseUnit baseUnit1) {
+                playerTeam = (baseUnit1).team;
             }
-            if ((gameObject instanceof Projectile) && (baseUnit = ((Projectile) gameObject).sourceUnit) != null) {
+            if ((gameObject instanceof Projectile projectile) && (baseUnit = (projectile).sourceUnit) != null) {
                 playerTeam = baseUnit.team;
             }
             if (playerTeam != null) {

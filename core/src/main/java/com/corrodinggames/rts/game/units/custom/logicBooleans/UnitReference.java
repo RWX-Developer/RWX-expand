@@ -279,8 +279,8 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
         public String getMatchFailReasonForPlayer(OrderableUnit orderableUnit) {
             UnitReference[] unitReferenceArr = this.chain;
             BaseUnit baseUnit = orderableUnit;
-            if (baseUnit instanceof OrderableUnit) {
-                LogicBoolean.outerUnitParameterContext = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit1) {
+                LogicBoolean.outerUnitParameterContext = orderableUnit1;
             }
             String str = VariableScope.nullOrMissingString + "[";
             int i = 0;
@@ -1202,8 +1202,7 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
 
         public static UnitContextChangingBooleanByLogic create(LogicBoolean logicBoolean, LogicBoolean logicBoolean2) {
             ArrayList arrayList = null;
-            if (logicBoolean2 instanceof UnitContextChangingBooleanByLogic) {
-                UnitContextChangingBooleanByLogic unitContextChangingBooleanByLogic = (UnitContextChangingBooleanByLogic) logicBoolean2;
+            if (logicBoolean2 instanceof UnitContextChangingBooleanByLogic unitContextChangingBooleanByLogic) {
                 arrayList = new ArrayList();
                 arrayList.add(logicBoolean);
                 if (unitContextChangingBooleanByLogic.dynamicContextChain != null) {
@@ -1352,9 +1351,9 @@ public abstract class UnitReference extends LogicBoolean implements Cloneable {
                     for (LogicBoolean logicBoolean : this.dynamicContextChain) {
                         String str3 = str2 + logicBoolean.getMatchFailReasonForPlayer(orderableUnit2);
                         BaseUnit unit = logicBoolean.readUnit(orderableUnit2);
-                        if (unit instanceof OrderableUnit) {
+                        if (unit instanceof OrderableUnit orderableUnit1) {
                             str2 = str3 + ".";
-                            orderableUnit2 = (OrderableUnit) unit;
+                            orderableUnit2 = orderableUnit1;
                         } else {
                             return str3 + "<unit not found>";
                         }

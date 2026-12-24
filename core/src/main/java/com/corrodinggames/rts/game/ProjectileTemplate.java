@@ -226,9 +226,9 @@ public class ProjectileTemplate {
     public static void a(ProjectileTemplate projectileTemplate, GameOutputStream gameOutputStream) throws IOException {
         if (projectileTemplate == a) {
             gameOutputStream.writeByte(0);
-        } else if (projectileTemplate instanceof CustomProjectileTemplate) {
+        } else if (projectileTemplate instanceof CustomProjectileTemplate customProjectileTemplate) {
             gameOutputStream.writeByte(1);
-            CustomProjectileTemplate.a((CustomProjectileTemplate) projectileTemplate, gameOutputStream);
+            CustomProjectileTemplate.a(customProjectileTemplate, gameOutputStream);
         } else {
             GameEngine.logWarningAndStack("writeOutLink: Unhandled projectile type");
             gameOutputStream.writeByte(0);

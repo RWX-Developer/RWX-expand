@@ -60,8 +60,7 @@ public class FormationGroup {
         int size = BaseUnit.bE.size();
         for (int i = 0; i < size; i++) {
             BaseUnit baseUnit = baseUnitArrA[i];
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.I() && (currentWaypoint = orderableUnit.getCurrentWaypoint()) != null && currentWaypoint.transportTarget == this && orderableUnit.bg()) {
                     this.units.add(orderableUnit);
                     this.targetX = currentWaypoint.getTargetX();

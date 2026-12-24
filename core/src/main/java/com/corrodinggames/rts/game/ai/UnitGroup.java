@@ -474,8 +474,7 @@ public class UnitGroup extends AIUnitGroupBase {
         float f = -1.0f;
         BaseZone baseZone = null;
         for (AIStrategyNode aIStrategyNode : this.aiController.activeStrategies) {
-            if (aIStrategyNode instanceof BaseZone) {
-                BaseZone baseZone2 = (BaseZone) aIStrategyNode;
+            if (aIStrategyNode instanceof BaseZone baseZone2) {
                 if (canAllUnitsReach(baseZone2.posX, baseZone2.posY)) {
                     float fD = baseZone2.getDistanceSqToPoint(this.posX, this.posY);
                     if (baseZone == null || fD < f) {
@@ -852,8 +851,7 @@ public class UnitGroup extends AIUnitGroupBase {
                 boolean z = i > 3;
                 if (randomTilePosition == null) {
                     for (AIStrategyNode aIStrategyNode : this.aiController.activeStrategies) {
-                        if (aIStrategyNode instanceof BaseZone) {
-                            BaseZone baseZone = (BaseZone) aIStrategyNode;
+                        if (aIStrategyNode instanceof BaseZone baseZone) {
                             if (baseZone.stage == BaseZoneStage.Active && (baseZone.getNumberOfExtractors() > 2 || z)) {
                                 if (randomTilePosition == null || Utility.getRandomInt(this.aiController.advancedBaseCount + 2) == 0) {
                                     for (int i2 = 0; i2 < 10; i2++) {

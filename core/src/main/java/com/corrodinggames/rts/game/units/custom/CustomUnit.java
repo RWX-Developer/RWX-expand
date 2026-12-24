@@ -500,8 +500,8 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 this.factoryQueueManager.a(gameInputStream);
             }
             if (i >= 7 && (unitTypeQ = gameInputStream.q()) != null) {
-                if (unitTypeQ instanceof CustomUnitConfig) {
-                    this.factoryUnitConfig = (CustomUnitConfig) unitTypeQ;
+                if (unitTypeQ instanceof CustomUnitConfig customUnitConfig) {
+                    this.factoryUnitConfig = customUnitConfig;
                 } else {
                     GameEngine.logColored("Got non CustomUnitMetadata object of:" + unitTypeQ.getUnitTypeDescriptionShort() + " loading real_meta");
                     this.factoryUnitConfig = CustomUnitConfig.instance;
@@ -786,8 +786,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         } else {
             z3 = true;
             boolean z4 = false;
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.parentEntity == this) {
                     AttachmentSlotDefinition attachmentSlotDefinitionDn = orderableUnit.dn();
                     if (attachmentSlotDefinitionDn == null) {
@@ -815,8 +814,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             if (z4) {
                 baseUnit.bS = 85.0f;
             }
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit2) {
                 if (!z4) {
                     orderableUnit2.j(baseUnit.rotationSpeed);
                 }
@@ -836,8 +834,8 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 }
                 baseUnit.posZ += this.unitConfig.exit_heightOffset;
             }
-            if (baseUnit instanceof CustomUnit) {
-                ((CustomUnit) baseUnit).dF();
+            if (baseUnit instanceof CustomUnit customUnit) {
+                (customUnit).dF();
             }
         }
         if (!z3) {
@@ -1464,9 +1462,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         }
         if (customProjectileTemplate.T && i != -1) {
             projectile.followObject = baseUnit;
-            if (baseUnit instanceof OrderableUnit) {
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 projectile.followNodeIndex = i;
-                Vector3D vector3DD = ((OrderableUnit) baseUnit).D(i);
+                Vector3D vector3DD = (orderableUnit).D(i);
                 projectile.followLastX = vector3DD.x;
                 projectile.followLastY = vector3DD.y;
                 projectile.followLastZ = baseUnit.posZ + vector3DD.z;
@@ -1592,8 +1590,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                     baseUnit2.posX = vector3DD.x;
                     baseUnit2.posY = vector3DD.y;
                     baseUnit2.rotationSpeed = unitMovementData.targetX;
-                    if (baseUnit2 instanceof OrderableUnit) {
-                        OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+                    if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                         orderableUnit.clearAllWaypoints();
                         if (baseUnit != null) {
                             orderableUnit.appendAttackWaypoint(baseUnit);
@@ -2186,8 +2183,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             AbstractUnitAction abstractUnitActionD = this.factoryQueueManager.d();
             boolean zL = false;
             if (abstractUnitActionD != null) {
-                if (abstractUnitActionD instanceof CustomAction) {
-                    CustomAction customAction = (CustomAction) abstractUnitActionD;
+                if (abstractUnitActionD instanceof CustomAction customAction) {
                     CustomActionDef customActionDef = customAction.actionDef;
                     boolean z8 = false;
                     zL = customAction.L();
@@ -3054,8 +3050,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             if (pointF != null && !a(abstractUnitAction, pointF.x, pointF.y)) {
                 return;
             }
-            if (abstractUnitAction instanceof CustomAction) {
-                CustomAction customAction = (CustomAction) abstractUnitAction;
+            if (abstractUnitAction instanceof CustomAction customAction) {
                 if (customAction.actionDef.playSoundToPlayerOnQueue != null) {
                     GameEngine gameEngine = GameEngine.getInstance();
                     if (this.team == gameEngine.playerTeam && !gameEngine.isMenuBackgroundMapActive()) {
@@ -3067,7 +3062,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 }
             }
         }
-        if (z && (abstractUnitAction instanceof CustomAction) && !((CustomAction) abstractUnitAction).actionDef.canPlayerCancel) {
+        if (z && (abstractUnitAction instanceof CustomAction customAction1) && !(customAction1).actionDef.canPlayerCancel) {
             return;
         }
         com.corrodinggames.rts.game.units.buildings.Projectile projectileA = this.factoryQueueManager.a(abstractUnitAction, z, pointF, baseUnit);
@@ -3102,9 +3097,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
 
     @Override // com.corrodinggames.rts.game.units.OrderableUnit
     public boolean a(AbstractUnitAction abstractUnitAction, float f, float f2) {
-        if (abstractUnitAction instanceof CustomAction) {
+        if (abstractUnitAction instanceof CustomAction customAction2) {
             GameEngine gameEngine = GameEngine.getInstance();
-            CustomAction customAction = (CustomAction) abstractUnitAction;
+            CustomAction customAction = customAction2;
             if (customAction.actionDef.fireTurretAtGroundIndex != null && customAction.actionDef.fireTurretAtGroundOffset == null) {
                 if (customAction.actionDef.fireTurretAtGroundIndex.intValue() >= this.unitConfig.turrets.length) {
                     a("checkTargetedActionOrder: " + customAction.actionDef.fireTurretAtGroundIndex + " larger than max turret size");
@@ -3215,10 +3210,19 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             return false;
         }
         abstractUnitAction.onTargetSelected(this, baseUnit);
-        if (abstractUnitAction instanceof CustomAction) {
-            CustomAction customAction = (CustomAction) abstractUnitAction;
+        if (abstractUnitAction instanceof CustomAction customAction) {
             CustomUnitConfig actionUnitConfig = this.unitConfig;
             CustomActionDef customActionDef = customAction.actionDef;
+            // RWX 2026-12-23：建造者锁——AI 队伍锁定时，纯刷建造者的建筑自动动作（如 ACGN 总部
+            // hiddenAction_AI生产 只 spawnUnits:建造独眼巨人）整体跳过，避免只过滤 spawner 时
+            // 动作白扣资源/AI 配额；混合刷兵动作只过滤建造者条目（见 UnitSpawner）。
+            if (customActionDef != null
+                    && this.team instanceof com.corrodinggames.rts.game.ai.AIController
+                    && com.corrodinggames.rts.game.ai.AIController.rwxActionSpawnsOnlyBuilders(customActionDef)
+                    && ((com.corrodinggames.rts.game.ai.AIController) this.team)
+                            .rwxIsBuilderLocked(gameEngine == null ? 0L : gameEngine.currentTick)) {
+                return true;
+            }
             if (customActionDef.requireConditional != null && !customActionDef.requireConditional.read(this)) {
                 return true;
             }
@@ -3445,8 +3449,8 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 baseUnit.posZ = this.posZ;
             }
             baseUnit.posZ += this.unitConfig.exit_heightOffset;
-            if (baseUnit instanceof CustomUnit) {
-                ((CustomUnit) baseUnit).dF();
+            if (baseUnit instanceof CustomUnit customUnit) {
+                (customUnit).dF();
             }
             if ((i() || !zA || this.unitConfig.transportUnitsKeepBuiltUnits.read(this)) && canTransportUnits()) {
                 loadTransportedUnit(baseUnit);
@@ -4180,8 +4184,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         ArrayList<AbstractUnitAction> availableActions = getAvailableActions();
         if (!availableActions.isEmpty()) {
             for (AbstractUnitAction abstractUnitAction : availableActions) {
-                if (abstractUnitAction instanceof CustomAction) {
-                    CustomAction customAction = (CustomAction) abstractUnitAction;
+                if (abstractUnitAction instanceof CustomAction customAction) {
                     if (customAction.actionTypeForUnit == ActionType.upgrade) {
                         dU.add(customAction);
                     }

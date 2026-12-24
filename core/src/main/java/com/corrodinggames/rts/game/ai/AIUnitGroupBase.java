@@ -41,7 +41,7 @@ public abstract class AIUnitGroupBase extends AIStrategyNode {
     /* JADX INFO: renamed from: m */
     public boolean isAssignedToTransporter() {
         for (AIStrategyNode aIStrategyNode : this.aiController.strategyNodes) {
-            if ((aIStrategyNode instanceof TransporterGroup) && ((TransporterGroup) aIStrategyNode).unitGroup == this) {
+            if ((aIStrategyNode instanceof TransporterGroup transporterGroup) && (transporterGroup).unitGroup == this) {
                 return true;
             }
         }

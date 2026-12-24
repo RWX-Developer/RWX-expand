@@ -35,8 +35,8 @@ public class CustomUnitActionHandler {
             if (abstractUnitActionFindCustomActionByDisplayName == null) {
                 throw new ConfigParseException("[" + this.actionDescription + "]" + this.actionName + " Could not find action:" + str + " on unit: " + customUnitConfig.getConfigDisplayPath());
             }
-            if (abstractUnitActionFindCustomActionByDisplayName instanceof PopupQueueAction) {
-                fastArrayList.add((PopupQueueAction) abstractUnitActionFindCustomActionByDisplayName);
+            if (abstractUnitActionFindCustomActionByDisplayName instanceof PopupQueueAction popupQueueAction) {
+                fastArrayList.add(popupQueueAction);
             } else {
                 throw new ConfigParseException("[" + this.actionDescription + "]" + this.actionName + " Action:" + str + " on unit: " + customUnitConfig.getConfigDisplayPath() + " doesn't have the right type");
             }

@@ -48,7 +48,7 @@ class ReliableServerSocketThread extends Thread {
                             if (reliableSocketConnection != null || (acceptFilter = this.serverSocket.acceptancePolicy) == null || acceptFilter.shouldAcceptPeer(socketAddress)) {
                                 Segment segmentDecodeHeader = Segment.decodeHeader(datagramPacket.getData(), 0, datagramPacket.getLength());
                                 if (!this.serverSocket.isClosed() && reliableSocketConnection == null) {
-                                    if (segmentDecodeHeader instanceof SYNSegment) {
+                                    if (segmentDecodeHeader instanceof SYNSegment sYNSegment) {
                                         long jCurrentTimeMillis = System.currentTimeMillis();
                                         if (this.serverSocket.pendingConnectionsMap.size() > 0) {
                                             int i = 10000;
@@ -67,12 +67,12 @@ class ReliableServerSocketThread extends Thread {
                                         }
                                         PendingConnection pendingConnection2 = (PendingConnection) this.serverSocket.pendingConnectionsMap.get(socketAddress);
                                         if (pendingConnection2 != null) {
-                                            pendingConnection2.reliableSocketConnection.handlePacket((SYNSegment) segmentDecodeHeader);
+                                            pendingConnection2.reliableSocketConnection.handlePacket(sYNSegment);
                                         } else {
                                             PendingConnection pendingConnection3 = new PendingConnection();
                                             pendingConnection3.createdAtMs = jCurrentTimeMillis;
                                             pendingConnection3.reliableSocketConnection = new ReliableSocketConnection(this.serverSocket, this.serverSocket.datagramSocket, socketAddress);
-                                            pendingConnection3.reliableSocketConnection.handlePacket((SYNSegment) segmentDecodeHeader);
+                                            pendingConnection3.reliableSocketConnection.handlePacket(sYNSegment);
                                             this.serverSocket.pendingConnectionsMap.put(socketAddress, pendingConnection3);
                                         }
                                     }

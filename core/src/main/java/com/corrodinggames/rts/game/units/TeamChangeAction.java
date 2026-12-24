@@ -46,8 +46,7 @@ class TeamChangeAction extends NoneAction {
         GameEngine gameEngine = GameEngine.getInstance();
         PlayerTeam playerTeam = null;
         for (BaseUnit baseUnit : gameEngine.gameUI.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && gameEngine.gameUI.canControlUnit(orderableUnit)) {
                     playerTeam = orderableUnit.team;
                 }

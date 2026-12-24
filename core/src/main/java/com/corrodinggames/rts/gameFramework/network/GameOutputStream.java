@@ -261,9 +261,9 @@ public class GameOutputStream {
     public void writeUnitTypeId(UnitType unitType) throws IOException {
         if (unitType == null) {
             this.currentDataOutput.writeInt(-1);
-        } else if (unitType instanceof CustomUnitConfig) {
+        } else if (unitType instanceof CustomUnitConfig customUnitConfig) {
             this.currentDataOutput.writeInt(-2);
-            writeStringUTF(((CustomUnitConfig) unitType).name);
+            writeStringUTF((customUnitConfig).name);
         } else {
             this.currentDataOutput.writeInt(((UnitTypeEnum) unitType).ordinal());
         }

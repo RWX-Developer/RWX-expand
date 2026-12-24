@@ -206,10 +206,10 @@ class SlickGame(
     initialRequest: SlickSessionRequest? = null,
     private val noFog: Boolean = RwxFlags.isOn("RWX_SLICK_NO_FOG", "rwx.slickNoFog"),
     private val onTextInputRequest: (SlickGame, SlickTextInputRequest) -> Boolean = { _, _ -> false },
-    private val onMapReady: (String) -> Unit = { mapPath ->
+    private val onMapReady: (String, Long) -> Unit = { mapPath, _ ->
         logger.info { "Map($mapPath) is ready" }
     },
-    private val onMapError: (String, Throwable) -> Unit = { mapPath, error ->
+    private val onMapError: (String, Throwable, Long) -> Unit = { mapPath, error, _ ->
         logger.error(error) {  "Failed to load map:$mapPath"}
     },
     private val onLoadingStatus: (String) -> Unit = {},
@@ -242,6 +242,10 @@ class SlickGame(
 
     @Volatile
     private var runningMapPath: String? = null
+
+    /** 当前世界是由哪一局（会话令牌）加载出来的；同地图重开时令牌不同，不能复用旧世界。 */
+    @Volatile
+    private var runningSessionToken: Long = 0L
 
     @Volatile
     private var runningMenuBackground: Boolean = false
@@ -582,8 +586,9 @@ class SlickGame(
 
             is SlickSessionRequest.Replay -> {
                 // Deliberately skips applyNoFogOverride: a replay must render the fog it recorded.
-                if (loadOrReportError(request.replayName) { loadReplay(activeEngine, request.replayName) }) {
-                    beginRunningMap(request.replayName)
+                gameSession.consumePendingModReload(activeEngine)
+                if (loadOrReportError(request.replayName, request.sessionToken) { loadReplay(activeEngine, request.replayName) }) {
+                    beginRunningMap(request.replayName, request.sessionToken)
                 }
                 clearPendingRequest(request)
             }
@@ -600,7 +605,7 @@ class SlickGame(
 
             is SlickSessionRequest.BattleRoom ->
                 loadRequestedLevel(activeEngine, request, request.config.room.mapPath) {
-                    loadBattleRoomMap(activeEngine, request.config)
+                    loadBattleRoomMap(activeEngine, request.config, request.sessionToken)
                 }
 
             is SlickSessionRequest.MapSnapshotRequest ->
@@ -618,9 +623,10 @@ class SlickGame(
         mapPath: String,
         load: () -> Unit,
     ) {
-        if (loadOrReportError(mapPath, load)) {
+        gameSession.consumePendingModReload(activeEngine)
+        if (loadOrReportError(mapPath, request.sessionToken, load)) {
             applyNoFogOverride(activeEngine)
-            beginRunningMap(mapPath)
+            beginRunningMap(mapPath, request.sessionToken)
         }
         clearPendingRequest(request)
     }
@@ -635,18 +641,23 @@ class SlickGame(
      *
      * @return true when [load] completed, so the caller may mark the level running.
      */
-    private inline fun loadOrReportError(mapPath: String, load: () -> Unit): Boolean =
+    private inline fun loadOrReportError(
+        mapPath: String,
+        sessionToken: Long = 0L,
+        load: () -> Unit,
+    ): Boolean =
         try {
             load()
             true
         } catch (error: Throwable) {
-            onMapError(mapPath, error)
+            onMapError(mapPath, error, sessionToken)
             false
         }
 
-    private fun beginRunningMap(mapPath: String?) {
+    private fun beginRunningMap(mapPath: String?, sessionToken: Long = 0L) {
         presentationHoldFrames = 0
         runningMapPath = mapPath
+        runningSessionToken = sessionToken
         readyNotifiedMapPath = null
         renderedFramesForRunningMap = 0
     }
@@ -664,21 +675,25 @@ class SlickGame(
             check(networkEngine.hasActiveStartedGameConnection()) {
                 "Battle room network connection is no longer active"
             }
-            if (activeEngine.hasLoadedLevel && !activeEngine.isMenuBackgroundMap &&
-                runningMapPath == request.mapPath
-            ) {
+            // 只有同一个会话令牌（同一局）已经加载完成时才能复用现有世界。
+            // 旧对局即使停在同一张地图上，令牌也不同，必须重新加载，否则“新游戏”会进入旧对局。
+            val sameSessionAlreadyLoaded = activeEngine.hasLoadedLevel &&
+                    !activeEngine.isMenuBackgroundMap &&
+                    runningMapPath == request.mapPath &&
+                    request.sessionToken != 0L &&
+                    runningSessionToken == request.sessionToken
+            if (sameSessionAlreadyLoaded) {
                 startedBattleRoomGameSetupComplete = true
                 runningMenuBackground = false
                 beginRunningMap(
                     gameSession.linkedViewedMapPath ?: networkEngine.selectedMapPath
                         ?: activeEngine.currentMapPath
-                        ?: request.mapPath
+                        ?: request.mapPath,
+                    request.sessionToken,
                 )
-            } else if (activeEngine.hasLoadedLevel && !activeEngine.isMenuBackgroundMap) {
-                startedBattleRoomGameSetupComplete = false
-                completeStartedBattleRoomGame(activeEngine)
             } else {
-                completeStartedBattleRoomGame(activeEngine)
+                startedBattleRoomGameSetupComplete = false
+                completeStartedBattleRoomGame(activeEngine, request.sessionToken)
             }
             check(networkEngine.hasActiveStartedGameConnection()) {
                 "Battle room network connection closed while loading the map"
@@ -686,7 +701,7 @@ class SlickGame(
             check(activeEngine.hasLoadedLevel) { "Started battle room did not load a level" }
             clearPendingRequest(request)
         } catch (error: Throwable) {
-            failStartedBattleRoomGame(activeEngine, request.mapPath, error)
+            failStartedBattleRoomGame(activeEngine, request.mapPath, error, request.sessionToken)
         }
     }
 
@@ -705,10 +720,13 @@ class SlickGame(
         val mapPath = runningMapPath
             ?: (pendingRequest as? SlickSessionRequest.StartedGame)?.mapPath
             ?: return
+        val sessionToken = (pendingRequest as? SlickSessionRequest.StartedGame)?.sessionToken
+            ?: runningSessionToken
         failStartedBattleRoomGame(
             activeEngine,
             mapPath,
             IllegalStateException("Battle room network connection closed before the first frame"),
+            sessionToken,
         )
     }
 
@@ -716,6 +734,7 @@ class SlickGame(
         activeEngine: GameEngine,
         mapPath: String,
         error: Throwable,
+        sessionToken: Long = runningSessionToken,
     ) {
         (pendingRequest as? SlickSessionRequest.StartedGame)?.let(::clearPendingRequest)
         startedBattleRoomGameSetupComplete = false
@@ -723,7 +742,7 @@ class SlickGame(
         activeEngine.networkEngine
             ?.takeIf { it.gameHasBeenStarted }
             ?.onStartGameFailed()
-        onMapError(mapPath, error)
+        onMapError(mapPath, error, sessionToken)
     }
 
     private fun loadReplay(activeEngine: GameEngine, replayName: String) {
@@ -760,7 +779,11 @@ class SlickGame(
         activeEngine.restoreMapSnapshot(snapshot)
     }
 
-    private fun loadBattleRoomMap(activeEngine: GameEngine, config: BattleRoomLaunchConfig) {
+    private fun loadBattleRoomMap(
+        activeEngine: GameEngine,
+        config: BattleRoomLaunchConfig,
+        sessionToken: Long = 0L,
+    ) {
         prepareActiveGameLoad(activeEngine)
         activeEngine.currentMapPath = config.room.mapPath
         val networkEngine = activeEngine.configureLocalBattleRoom(config, "Slick") ?: run {
@@ -774,7 +797,7 @@ class SlickGame(
 
         startedBattleRoomGameSetupComplete = false
         check(networkEngine.startBattleRoomGame()) { "Unable to start Slick battle room game" }
-        completeStartedBattleRoomGame(activeEngine)
+        completeStartedBattleRoomGame(activeEngine, sessionToken)
     }
 
     private fun loadMenuBackground(activeEngine: GameEngine, request: SlickSessionRequest) {
@@ -787,7 +810,7 @@ class SlickGame(
         }
         if (!loaded) return
         runningMenuBackground = true
-        beginRunningMap(activeEngine.currentMapPath)
+        beginRunningMap(activeEngine.currentMapPath, 0L)
     }
 
     private fun setupBattleRoomGame(activeEngine: GameEngine) {
@@ -796,6 +819,7 @@ class SlickGame(
             io.github.rwx.ui.BattleRoomUiBridge.setupGame()
             return
         }
+        gameSession.consumePendingModReload(activeEngine)
         prepareActiveGameLoad(activeEngine)
         activeEngine.remoteMapStream = null
         when (networkEngine.roomSettings.gameModeType) {
@@ -830,7 +854,7 @@ class SlickGame(
         }
     }
 
-    private fun completeStartedBattleRoomGame(activeEngine: GameEngine) {
+    private fun completeStartedBattleRoomGame(activeEngine: GameEngine, sessionToken: Long = 0L) {
         if (startedBattleRoomGameSetupComplete) return
         val networkEngine = activeEngine.networkEngine ?: return
         startedBattleRoomGameSetupComplete = true
@@ -840,6 +864,7 @@ class SlickGame(
             runningMenuBackground = false
             runningMapPath =
                 gameSession.linkedViewedMapPath ?: networkEngine.selectedMapPath ?: activeEngine.currentMapPath
+            runningSessionToken = sessionToken
             readyNotifiedMapPath = null
             renderedFramesForRunningMap = 0
         }.onFailure { error ->
@@ -885,7 +910,7 @@ class SlickGame(
         renderedFramesForRunningMap += 1
         if (renderedFramesForRunningMap >= READY_FRAME_COUNT) {
             readyNotifiedMapPath = mapPath
-            onMapReady(mapPath)
+            onMapReady(mapPath, runningSessionToken)
         }
     }
 
@@ -917,6 +942,23 @@ class SlickGame(
         }
         pendingRequest = request
     }
+
+    /** 新对局开始前丢弃渲染器里属于旧对局的待加载/运行状态，避免旧世界被当成新对局。 */
+    fun resetForNewSession() {
+        pendingRequest = null
+        runningMapPath = null
+        runningSessionToken = 0L
+        readyNotifiedMapPath = null
+        renderedFramesForRunningMap = 0
+        readyDrainWaitFrames = 0
+        presentationHoldFrames = 0
+        startedBattleRoomGameSetupComplete = false
+        runningMenuBackground = false
+        clearUrgentLayerBufferDrain()
+    }
+
+    /** 渲染器里是否正停留着一局可继续的战场对局（不是菜单背景）。 */
+    fun isRunningBattleGame(): Boolean = runningMapPath != null && !runningMenuBackground
 
     fun currentFrameSnapshot(): SlickFrameSnapshot? = latestFrameSnapshot
 
@@ -959,7 +1001,7 @@ class SlickGame(
             pending.result.get(timeoutMillis, TimeUnit.MILLISECONDS) as T?
         } catch (error: Exception) {
             pending.abandoned.set(true)
-            logger.info { "Engine command did not complete on the render thread: $label ($error)" }
+            logger.warn { "Engine command did not complete on the render thread: $label ($error)" }
             null
         }
     }
@@ -1046,6 +1088,7 @@ class SlickGame(
             activeEngine.loadLevel("Loading custom unit data")
             activeEngine.modManager.saveModSelection()
             activeEngine.modManager.applyAndSaveMods()
+            gameSession.clearPendingModReload()
             activeEngine.markLoadingStatusComplete("Mods reloaded")
             activeEngine.settingsEngine.save()
             activeEngine.gameUI?.showMediumPriorityMessage("Mods reloaded")

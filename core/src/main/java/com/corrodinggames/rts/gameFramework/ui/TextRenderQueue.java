@@ -65,8 +65,8 @@ public class TextRenderQueue {
     public String getText() {
         StringBuilder sb = new StringBuilder();
         for (RenderElement renderElement : this.elements) {
-            if (renderElement instanceof TextRenderer) {
-                sb.append(((TextRenderer) renderElement).text);
+            if (renderElement instanceof TextRenderer textRenderer) {
+                sb.append((textRenderer).text);
             }
         }
         return sb.toString();
@@ -77,8 +77,7 @@ public class TextRenderQueue {
         if (this.elements.size() > 0) {
             int size = this.elements.size() - 1;
             RenderElement renderElement = (RenderElement) this.elements.get(size);
-            if (renderElement instanceof TextRenderer) {
-                TextRenderer textRenderer = (TextRenderer) renderElement;
+            if (renderElement instanceof TextRenderer textRenderer) {
                 String strBooleanToString = Utility.removeSuffix(textRenderer.text, str);
                 if (!textRenderer.text.equals(strBooleanToString)) {
                     this.elements.set(size, textRenderer.withText(strBooleanToString));

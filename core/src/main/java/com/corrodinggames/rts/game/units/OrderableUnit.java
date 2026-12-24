@@ -708,8 +708,7 @@ public abstract class OrderableUnit extends UnitBase {
         if (RwxCollisionBatch.USE) {
             RwxCollisionBatch.begin(f, i, perfCollisions);
             for (int rwxI = 0; rwxI < size; rwxI++) {
-                if (baseUnitArrA[rwxI] instanceof OrderableUnit) {
-                    OrderableUnit rwxOu = (OrderableUnit) baseUnitArrA[rwxI];
+                if (baseUnitArrA[rwxI] instanceof OrderableUnit rwxOu) {
                     if ((rwxOu.movementActiveThisFrame || rwxOu.collisionActive) && rwxOu.I()
                             && rwxOu.nextCollisionQueryTick <= i) {
                         RwxCollisionBatch.submit(rwxOu);
@@ -719,8 +718,7 @@ public abstract class OrderableUnit extends UnitBase {
             RwxCollisionBatch.runAndWait(gameEngine);
         }
         for (int i3 = 0; i3 < size; i3++) {
-            if (baseUnitArrA[i3] instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnitArrA[i3];
+            if (baseUnitArrA[i3] instanceof OrderableUnit orderableUnit) {
                 if (RwxCollisionBatch.USE && orderableUnit.rwxCollisionQueryTick == gameEngine.currentTick) {
                     int rwxN = orderableUnit.rwxCollisionCandSize;
                     for (int rwxK = 0; rwxK < rwxN; rwxK++) {
@@ -770,8 +768,7 @@ public abstract class OrderableUnit extends UnitBase {
         boolean pushThisFrame = !perfCollisions || (gameEngine.currentTick & 1) == 0;
         float pushScale = perfCollisions ? 2.0f : 1.0f;
         for (int i6 = 0; i6 < size && pushThisFrame; i6++) {
-            if (baseUnitArrA[i6] instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnitArrA[i6];
+            if (baseUnitArrA[i6] instanceof OrderableUnit orderableUnit2) {
                 if (orderableUnit2.movementActiveThisFrame && (b = orderableUnit2.nearbyCollisionSize) > 0 && orderableUnit2.I()) {
                     if (!orderableUnit2.collisionActive) {
                         orderableUnit2.collisionActive = true;
@@ -1341,8 +1338,7 @@ public abstract class OrderableUnit extends UnitBase {
             if (fDistanceSq < f6 * f6) {
                 f7 = 0.0f;
             }
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 byte b = orderableUnit.nearbyCollisionSize;
                 for (int i2 = 0; i2 < b; i2++) {
                     if (orderableUnit.nearbyUnits[i2] == this) {
@@ -1419,8 +1415,8 @@ public abstract class OrderableUnit extends UnitBase {
             float fBN = getPushMass();
             float pushMass = baseUnit.getPushMass();
             OrderableUnit orderableUnit2 = null;
-            if (baseUnit instanceof OrderableUnit) {
-                orderableUnit2 = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit1) {
+                orderableUnit2 = orderableUnit1;
             }
             if (this.team == baseUnit.team) {
                 boolean z2 = false;
@@ -1850,7 +1846,7 @@ public abstract class OrderableUnit extends UnitBase {
                     this.repathCooldown = 20.0f;
                 }
             }
-            if (z2 && !z3 && canMove() && (baseUnit instanceof OrderableUnit) && (currentRepairOrReclaimTarget = ((OrderableUnit) baseUnit).getCurrentRepairOrReclaimTarget()) != null && canRepairTarget(currentRepairOrReclaimTarget) && (unitCommandQueueNextWaypoint = queueNextWaypoint()) != null) {
+            if (z2 && !z3 && canMove() && (baseUnit instanceof OrderableUnit orderableUnit) && (currentRepairOrReclaimTarget = (orderableUnit).getCurrentRepairOrReclaimTarget()) != null && canRepairTarget(currentRepairOrReclaimTarget) && (unitCommandQueueNextWaypoint = queueNextWaypoint()) != null) {
                 unitCommandQueueNextWaypoint.setRepairCommand(currentRepairOrReclaimTarget);
                 unitCommandQueueNextWaypoint.isRepeating = true;
                 if (this.repathCooldown > 20.0f) {
@@ -4266,8 +4262,7 @@ public abstract class OrderableUnit extends UnitBase {
         int size = BaseUnit.bE.size();
         for (int i = 0; i < size; i++) {
             BaseUnit baseUnit = baseUnitArrA[i];
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit2) {
                 if (orderableUnit2.transportedBy == this) {
                     orderableUnit2.setTransportParent((OrderableUnit) null);
                     orderableUnit = orderableUnit2;
@@ -5657,8 +5652,8 @@ public abstract class OrderableUnit extends UnitBase {
                 if ((baseUnit instanceof OrderableUnit) && baseUnit.isDead) {
                     baseUnit.remove();
                 }
-                if (baseUnit instanceof Tree) {
-                    ((Tree) baseUnit).k();
+                if (baseUnit instanceof Tree tree) {
+                    (tree).k();
                 }
             }
         }
@@ -5977,8 +5972,7 @@ public abstract class OrderableUnit extends UnitBase {
             ((OrderableUnit) baseUnitG).a(i);
         }
         baseUnitG.onUnitSpawned();
-        if (baseUnitG instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnitG;
+        if (baseUnitG instanceof OrderableUnit orderableUnit) {
             boolean z = false;
             OrderableUnit orderableUnit2 = null;
             if (isTurretUnit()) {
@@ -6021,8 +6015,7 @@ public abstract class OrderableUnit extends UnitBase {
             return triggerDebugActionA2;
         }
         m(baseUnitG);
-        if (baseUnitG instanceof OrderableUnit) {
-            OrderableUnit orderableUnit3 = (OrderableUnit) baseUnitG;
+        if (baseUnitG instanceof OrderableUnit orderableUnit3) {
             orderableUnit3.br();
             if (baseUnitG.bI()) {
                 gameEngine.pathfindingEngine.a(orderableUnit3);

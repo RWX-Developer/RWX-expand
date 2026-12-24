@@ -256,14 +256,13 @@ public class GameSaver {
                 if (gameObject == null) {
                     throw new RuntimeException("Found null in fastGameObjectList");
                 }
-                if (gameObject instanceof BaseUnit) {
-                    BaseUnit baseUnit = (BaseUnit) gameObject;
+                if (gameObject instanceof BaseUnit baseUnit) {
                     if (baseUnit.r() instanceof UnitTypeEnum) {
                         gameOutputStream.writeByte(1);
                         gameOutputStream.writeEnumOrdinal((Enum) baseUnit.r());
-                    } else if (baseUnit.r() instanceof CustomUnitConfig) {
+                    } else if (baseUnit.r() instanceof CustomUnitConfig customUnitConfig) {
                         gameOutputStream.writeByte(3);
-                        gameOutputStream.writeStringUTF(((CustomUnitConfig) baseUnit.r()).name);
+                        gameOutputStream.writeStringUTF(customUnitConfig.name);
                     } else {
                         throw new IOException("Unhandled getUnitType on save:" + baseUnit.r().getClass().toString());
                     }
@@ -300,8 +299,8 @@ public class GameSaver {
             for (GameObject gameObject2 : GameObject.fastGameObjectList) {
                 if (gameOutputStream.isDebugStream()) {
                     String simpleName = gameObject2.getClass().getSimpleName();
-                    if (gameObject2 instanceof BaseUnit) {
-                        simpleName = ((BaseUnit) gameObject2).r().getUnitTypeDescriptionShort();
+                    if (gameObject2 instanceof BaseUnit baseUnit1) {
+                        simpleName = (baseUnit1).r().getUnitTypeDescriptionShort();
                     }
                     gameOutputStream.writeDebugMessage("Saving unit:" + simpleName + " (id" + gameObject2.objectId + ")");
                 }
@@ -675,8 +674,8 @@ public class GameSaver {
                         if (gameEngine.isMissionActive()) {
                             for (GameObject gameObject : GameObject.dK()) {
                                 if (gameObject.objectId == 0) {
-                                    if (gameObject instanceof BaseUnit) {
-                                        GameEngine.log("object: " + ((BaseUnit) gameObject).getUnitShortName());
+                                    if (gameObject instanceof BaseUnit baseUnit) {
+                                        GameEngine.log("object: " + (baseUnit).getUnitShortName());
                                     }
                                     throw new RuntimeException("GameLoad preload: Found object in list with id:0");
                                 }
@@ -722,8 +721,8 @@ public class GameSaver {
                                 }
                                 UnitType unitTypeC = CustomUnitConfig.c(customUnitConfigFindConfigByName);
                                 if (unitTypeC != null) {
-                                    if (unitTypeC instanceof CustomUnitConfig) {
-                                        customUnitConfigFindConfigByName = (CustomUnitConfig) unitTypeC;
+                                    if (unitTypeC instanceof CustomUnitConfig customUnitConfig) {
+                                        customUnitConfigFindConfigByName = customUnitConfig;
                                     } else {
                                         GameEngine.logColored("replacement not a custom unit:" + unitTypeC.getUnitTypeDescriptionShort());
                                     }
@@ -746,8 +745,8 @@ public class GameSaver {
                             effectEmitter.objectId = gameInputStream.readLong();
                             if (effectEmitter.objectId == 0) {
                                 GameEngine.logColored("GameSaver: Adding object with id==0");
-                                if (effectEmitter instanceof BaseUnit) {
-                                    GameEngine.logColored(((BaseUnit) effectEmitter).getUnitDebugDetails());
+                                if (effectEmitter instanceof BaseUnit baseUnit1) {
+                                    GameEngine.logColored((baseUnit1).getUnitDebugDetails());
                                 }
                             }
                             GameObject.dL();
@@ -816,8 +815,7 @@ public class GameSaver {
                         performanceProfiler.b(ProfilerSection.load_units);
                         if (z14) {
                             for (GameObject gameObject3 : GameObject.dK()) {
-                                if (gameObject3 instanceof BaseUnit) {
-                                    BaseUnit baseUnit = (BaseUnit) gameObject3;
+                                if (gameObject3 instanceof BaseUnit baseUnit) {
                                     if (!gameEngine.replayEngine.j() && !gameEngine.isGameStarted && baseUnit.r() == UnitTypeEnum.editorOrBuilder) {
                                         baseUnit.removeFromGame();
                                     }
@@ -903,8 +901,8 @@ public class GameSaver {
                         if (gameEngine.isMissionActive()) {
                             for (GameObject gameObject6 : GameObject.dK()) {
                                 if (gameObject6.objectId == 0) {
-                                    if (gameObject6 instanceof BaseUnit) {
-                                        GameEngine.log("object: " + ((BaseUnit) gameObject6).getUnitShortName());
+                                    if (gameObject6 instanceof BaseUnit baseUnit2) {
+                                        GameEngine.log("object: " + (baseUnit2).getUnitShortName());
                                     }
                                     throw new RuntimeException("GameLoad postload: Found object in list with id:0");
                                 }

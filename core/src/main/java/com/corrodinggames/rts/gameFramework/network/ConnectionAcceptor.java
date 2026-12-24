@@ -208,8 +208,8 @@ public class ConnectionAcceptor implements Runnable {
             @Override // net.rudp.socket.AcceptFilter
             /* JADX INFO: renamed from: a */
             public boolean shouldAcceptPeer(SocketAddress socketAddress) {
-                if (socketAddress instanceof InetSocketAddress) {
-                    return ConnectionAcceptor.this.isIpAllowed(((InetSocketAddress) socketAddress).getAddress(), false);
+                if (socketAddress instanceof InetSocketAddress inetSocketAddress) {
+                    return ConnectionAcceptor.this.isIpAllowed((inetSocketAddress).getAddress(), false);
                 }
                 GameEngine.log("AcceptFilter: Unhandled SocketAddress type:" + socketAddress.getClass().getName());
                 return true;

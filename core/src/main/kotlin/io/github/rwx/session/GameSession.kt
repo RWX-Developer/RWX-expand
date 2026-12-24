@@ -32,6 +32,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class RunningMultiplayerExitInfo(
@@ -123,7 +124,12 @@ abstract class GameSession {
             network.p2pSession = true
             engine.hasLoadedLevel = false
             engine.currentMapPath = snapshot.room.mapPath
-            updateLoadState { SessionLoadState(mapLoadGeneration = it.mapLoadGeneration + 1) }
+            updateLoadState {
+                SessionLoadState(
+                    mapLoadGeneration = it.mapLoadGeneration + 1,
+                    sessionToken = nextSessionToken(),
+                )
+            }
             true
         } == true
     }
@@ -148,7 +154,12 @@ abstract class GameSession {
             snapshot.players.firstOrNull { it.isLocal }?.let { network.playerName = it.name }
             engine.currentMapPath = snapshot.room.mapPath
             engine.hasLoadedLevel = false
-            updateLoadState { SessionLoadState(mapLoadGeneration = it.mapLoadGeneration + 1) }
+            updateLoadState {
+                SessionLoadState(
+                    mapLoadGeneration = it.mapLoadGeneration + 1,
+                    sessionToken = nextSessionToken(),
+                )
+            }
             true
         } == true
     }
@@ -378,9 +389,20 @@ abstract class GameSession {
         val asyncMapLoadError: Throwable? = null,
         val mapLoadGeneration: Long = 0L,
         val menuBackgroundActive: Boolean = false,
+        /** 唯一标识“这一局”的令牌；每次开启新对局（含同地图重开）都会换新值。 */
+        val sessionToken: Long = 0L,
+        /** 当前引擎里已加载完成的那一局对应的 [sessionToken]。 */
+        val runningSessionToken: Long = 0L,
     )
 
     private val loadStateRef = AtomicReference(SessionLoadState())
+
+    /** 全局单调递增的对局令牌：相同地图路径的新对局也不会被误认成旧对局。 */
+    protected fun nextSessionToken(): Long = SESSION_TOKEN_COUNTER.incrementAndGet()
+
+    companion object {
+        private val SESSION_TOKEN_COUNTER = AtomicLong(0L)
+    }
 
     /** Consistent snapshot of the session's pending-request / load-progress state. */
     val loadState: SessionLoadState
@@ -572,6 +594,7 @@ abstract class GameSession {
                 activeRendererBattleRoomConfig = null,
                 pendingMapSnapshot = null,
                 pendingMapPath = mapPath?.takeIf { path -> path.isNotBlank() },
+                sessionToken = nextSessionToken(),
             )
         }
     }
@@ -583,6 +606,7 @@ abstract class GameSession {
                 pendingRendererBattleRoomConfig = snapshot.battleRoomConfig,
                 pendingMapSnapshot = snapshot,
                 pendingMapPath = snapshot.mapPath,
+                sessionToken = nextSessionToken(),
             )
         }
     }
@@ -703,6 +727,7 @@ abstract class GameSession {
                 resetFrame = resetLastFrame(current)
                 mutate(current).copy(
                     mapLoadGeneration = current.mapLoadGeneration + 1,
+                    sessionToken = nextSessionToken(),
                     asyncMapLoadPath = requestKey,
                     asyncMapLoadInProgress = true,
                     asyncMapLoadError = null,
@@ -722,6 +747,8 @@ abstract class GameSession {
                 menuBackgroundActive = false,
                 pendingMapPath = config.room.mapPath.takeIf { path -> path.isNotBlank() },
                 pendingRendererBattleRoomConfig = config,
+                activeRendererBattleRoomConfig = null,
+                sessionToken = nextSessionToken(),
             )
         }
         disconnectUnstartedNetworking("starting local battleroom")
@@ -731,8 +758,10 @@ abstract class GameSession {
 
     /** Drops a network room that was opened but never started. */
     private fun disconnectUnstartedNetworking(reason: String) {
-        synchronized(gameLock) {
-            gameEngine?.networkEngine?.takeIf { it.networkGameActive && !it.gameHasBeenStarted }
+        // Routed through postEngineCommand so backends whose owner thread never takes gameLock
+        // (the Slick render thread) do not get their engine mutated from the UI thread.
+        postEngineCommand("disconnect unstarted networking") { engine ->
+            engine.networkEngine?.takeIf { it.networkGameActive && !it.gameHasBeenStarted }
                 ?.disconnectNetworking(reason)
         }
     }
@@ -742,6 +771,8 @@ abstract class GameSession {
             if (networkEngine.networkGameActive && !networkEngine.gameHasBeenStarted) {
                 networkEngine.disconnectNetworking("starting local battleroom")
             }
+            // 延迟的模组重载要在配置新房间/队伍之前生效，不能等开局时再清一次世界。
+            consumePendingModReload(engine)
             initBattleRoomMap(
                 engine, config.room.mapPath, force = true,
                 savedGame = config.room.isSavedGame
@@ -778,6 +809,7 @@ abstract class GameSession {
             if (networkEngine.networkGameActive) {
                 networkEngine.disconnectNetworking("starting new host")
             }
+            consumePendingModReload(engine)
             engine.currentMapPath = mapPath
             networkEngine.roomPassword = password
             networkEngine.publishToMasterServer = isPublic
@@ -869,8 +901,7 @@ abstract class GameSession {
                 pendingMapPath = null,
             )
         }
-        synchronized(gameLock) {
-            val engine = gameEngine ?: GameEngine.getInstance() ?: return
+        postEngineCommand("leave battle room") { engine ->
             engine.networkEngine?.takeIf { it.networkGameActive && !it.gameHasBeenStarted }
                 ?.disconnectNetworking("left battleroom")
         }
@@ -1179,6 +1210,7 @@ abstract class GameSession {
         val mapPath: String?,
         val mapSnapshot: MapSnapshot?,
         val battleRoomConfig: BattleRoomLaunchConfig?,
+        val sessionToken: Long,
     )
 
     protected fun rendererPreparationSnapshot(): RendererPreparationSnapshot {
@@ -1188,6 +1220,7 @@ abstract class GameSession {
                 ?: state.pendingMapPath?.takeIf { it.isNotBlank() },
             mapSnapshot = state.pendingMapSnapshot,
             battleRoomConfig = state.pendingRendererBattleRoomConfig,
+            sessionToken = state.sessionToken,
         )
     }
 
@@ -1205,6 +1238,7 @@ abstract class GameSession {
         updateLoadState {
             it.copy(
                 mapLoadGeneration = it.mapLoadGeneration + 1,
+                sessionToken = nextSessionToken(),
                 pendingMapPath = mapPath,
                 pendingMapSnapshot = mapSnapshot,
                 pendingRendererBattleRoomConfig = battleRoomConfig,
@@ -1213,6 +1247,7 @@ abstract class GameSession {
                 asyncMapLoadInProgress = true,
                 asyncMapLoadError = null,
                 runningMapPath = null,
+                runningSessionToken = 0L,
                 menuBackgroundActive = false,
             )
         }
@@ -1222,6 +1257,7 @@ abstract class GameSession {
         updateLoadState {
             it.copy(
                 mapLoadGeneration = it.mapLoadGeneration + 1,
+                sessionToken = nextSessionToken(),
                 pendingMapPath = null,
                 pendingMapSnapshot = null,
                 pendingRendererBattleRoomConfig = null,
@@ -1230,6 +1266,7 @@ abstract class GameSession {
                 asyncMapLoadInProgress = true,
                 asyncMapLoadError = null,
                 runningMapPath = null,
+                runningSessionToken = 0L,
                 menuBackgroundActive = false,
             )
         }
@@ -1238,6 +1275,7 @@ abstract class GameSession {
     protected fun beginRendererStartedGamePreparation(mapPath: String) {
         updateLoadState {
             it.copy(
+                sessionToken = nextSessionToken(),
                 pendingMapPath = null,
                 pendingMapSnapshot = null,
                 pendingRendererBattleRoomConfig = null,
@@ -1245,6 +1283,7 @@ abstract class GameSession {
                 asyncMapLoadInProgress = true,
                 asyncMapLoadError = null,
                 runningMapPath = null,
+                runningSessionToken = 0L,
                 menuBackgroundActive = false,
             )
         }
@@ -1278,9 +1317,20 @@ abstract class GameSession {
         }
     }
 
-    open fun markRendererMapReady(mapPath: String, viewport: Viewport) {
+    open fun markRendererMapReady(mapPath: String, viewport: Viewport, sessionToken: Long = loadState.sessionToken) {
         lastViewport = viewport
         updateLoadState { current ->
+            // 旧对局的就绪回调晚到：只记录它自己的令牌，不能覆盖后来新开的对局请求。
+            if (sessionToken != 0L && sessionToken != current.sessionToken) {
+                // 如果新对局已经就绪，旧回调连 running 字段也不能覆盖，否则 isMapLoaded 会重新变 false。
+                if (current.runningSessionToken == current.sessionToken && current.runningMapPath != null) {
+                    return@updateLoadState current
+                }
+                return@updateLoadState current.copy(
+                    runningMapPath = mapPath,
+                    runningSessionToken = sessionToken,
+                )
+            }
             val promotesBattleRoomConfig = current.pendingRendererBattleRoomConfig?.room?.mapPath == mapPath
             current.copy(
                 pendingMapPath = current.pendingMapPath.takeUnless { it == mapPath },
@@ -1300,12 +1350,17 @@ abstract class GameSession {
                 asyncMapLoadError = null,
                 menuBackgroundActive = false,
                 runningMapPath = mapPath,
+                runningSessionToken = sessionToken.takeIf { it != 0L } ?: current.sessionToken,
             )
         }
     }
 
-    open fun markRendererMapError(mapPath: String, error: Throwable) {
+    open fun markRendererMapError(mapPath: String, error: Throwable, sessionToken: Long = 0L) {
         updateLoadState { current ->
+            // 旧请求迟到的失败回调不能清掉新请求的 pending，也不能把错误挂到新对局上。
+            if (sessionToken != 0L && sessionToken != current.sessionToken) {
+                return@updateLoadState current
+            }
             current.copy(
                 pendingMapPath = current.pendingMapPath.takeUnless { it == mapPath },
                 pendingRendererBattleRoomConfig = current.pendingRendererBattleRoomConfig
@@ -1321,28 +1376,7 @@ abstract class GameSession {
     open fun prepareForNewSession() = discardRunningGame()
 
     open fun discardRunningGame() {
-        stopLinkedRoom?.invoke()
-        releaseLinkedRoom()
-        publishedBattleRoom.set(null)
-        publishedPlayerList.set(emptyList())
-        publishedChatHistory.set(emptyList())
-        updateLoadState {
-            it.copy(
-                mapLoadGeneration = it.mapLoadGeneration + 1,
-                pendingMapPath = null,
-                pendingMapSnapshot = null,
-                pendingRendererBattleRoomConfig = null,
-                activeRendererBattleRoomConfig = null,
-                asyncMapLoadPath = null,
-                asyncMapLoadInProgress = false,
-                asyncMapLoadError = null,
-                runningMapPath = null,
-                menuBackgroundActive = false,
-            )
-        }
-        asyncEnginePreloadInProgress.set(false)
-        asyncEnginePreloadError = null
-        clearInputState()
+        clearSessionStateForNewSession()
         synchronized(gameLock) {
             gameEngine?.let { engine ->
                 runCatching { engine.networkEngine?.disconnectNetworking("exited") }
@@ -1353,6 +1387,39 @@ abstract class GameSession {
                 engine.isPaused = true
             }
         }
+    }
+
+    /**
+     * Resets session-level load state only. Backends whose engine is owned by a dedicated thread
+     * (Slick) must reset the engine via [runEngineCommand] instead of the [gameLock] block in
+     * [discardRunningGame], otherwise the UI thread mutates engine fields concurrently with the
+     * owner thread.
+     */
+    protected fun clearSessionStateForNewSession() {
+        stopLinkedRoom?.invoke()
+        releaseLinkedRoom()
+        publishedBattleRoom.set(null)
+        publishedPlayerList.set(emptyList())
+        publishedChatHistory.set(emptyList())
+        updateLoadState {
+            it.copy(
+                mapLoadGeneration = it.mapLoadGeneration + 1,
+                sessionToken = nextSessionToken(),
+                pendingMapPath = null,
+                pendingMapSnapshot = null,
+                pendingRendererBattleRoomConfig = null,
+                activeRendererBattleRoomConfig = null,
+                asyncMapLoadPath = null,
+                asyncMapLoadInProgress = false,
+                asyncMapLoadError = null,
+                runningMapPath = null,
+                runningSessionToken = 0L,
+                menuBackgroundActive = false,
+            )
+        }
+        asyncEnginePreloadInProgress.set(false)
+        asyncEnginePreloadError = null
+        clearInputState()
     }
 
     open fun requestSaveGame(name: String) {
@@ -1427,7 +1494,11 @@ abstract class GameSession {
             true
         } == true
 
-    open suspend fun requestReloadTransfer(): Boolean {
+    open suspend fun requestReloadTransfer(protectRunningGame: Boolean = true): Boolean {
+        // 已经进入战场/被保留的对局不受模组重载影响：延迟到下一次开新对局前再生效。
+        if (protectRunningGame && hasProtectedGameForModReload()) {
+            return deferModReloadForProtectedGame()
+        }
         // Flag first, lock second: readers check the flag before touching gameLock, so the frame
         // loop keeps rendering (and the reload dialog stays clickable) for the whole reload.
         modReloadInProgress = true
@@ -1439,6 +1510,7 @@ abstract class GameSession {
                     engine.loadLevel("Loading custom unit data")
                     engine.modManager.saveModSelection()
                     engine.modManager.applyAndSaveMods()
+                    pendingModReload = false
                     engine.markLoadingStatusComplete("Mods reloaded")
                     engine.settingsEngine?.save()
                 }.onFailure { error ->
@@ -1451,6 +1523,93 @@ abstract class GameSession {
             modReloadInProgress = false
         }
         return true
+    }
+
+    /** 存在已进入战场或退到主菜单后保留的对局。 */
+    open fun hasRetainedGame(): Boolean = canResume()
+
+    /**
+     * 重载模组是否必须避开当前对局。
+     *
+     * 引擎重载模组会 stopAndReset + 重新载入菜单背景，把正在运行/保留的对局世界直接清掉；
+     * 因此只要引擎里还有非菜单背景的已加载世界，就只保存模组选择，把真正生效推迟到下一局。
+     */
+    open fun hasProtectedGameForModReload(): Boolean {
+        if (loadState.asyncMapLoadInProgress || isEngineBusyForUiReads()) return false
+        val engine = gameEngine ?: return false
+        return synchronized(gameLock) {
+            engine.hasLoadedLevel && !engine.isMenuBackgroundMap
+        }
+    }
+
+    /** 延迟重载标记：下一局加载前由 [consumePendingModReload] 应用到引擎。 */
+    @Volatile
+    private var pendingModReload: Boolean = false
+
+    fun hasPendingModReload(): Boolean = pendingModReload
+
+    /** An immediate reload already applied the current selection; nothing left to defer. */
+    fun clearPendingModReload() {
+        pendingModReload = false
+    }
+
+    protected fun deferModReloadForProtectedGame(): Boolean {
+        modReloadInProgress = true
+        try {
+            val prepared = runEngineCommand("save mods for deferred reload") { engine ->
+                stageDeferredModReload(engine)
+                true
+            } == true
+            if (!prepared) {
+                // 渲染线程正忙时用异步命令兜底：无论状态何时刷新，都绝不动当前对局的世界。
+                postEngineCommand("save mods for deferred reload") { engine ->
+                    stageDeferredModReload(engine)
+                }
+            }
+            pendingModReload = true
+            logger.info { "Deferring mod reload: running/retained game is protected" }
+            return true
+        } finally {
+            modReloadInProgress = false
+        }
+    }
+
+    private fun stageDeferredModReload(engine: GameEngine) {
+        runCatching {
+            // 只保存选择，不改引擎的 loading 状态：真正的 apply 要等下一局开始前才执行，
+            // 这里把状态标成 “Mods reloaded / 100%” 会让 UI 误以为模组已经生效。
+            engine.modManager.saveModSelection()
+            engine.settingsEngine?.save()
+        }.onFailure { error ->
+            logger.warn(error) { "Failed to stage deferred mod reload" }
+        }
+    }
+
+    /**
+     * 在加载新对局前把延迟的模组重载真正应用到引擎。
+     * 调用方必须已经决定丢弃旧对局（加载流程中），这里会 stopAndReset 清掉旧世界。
+     */
+    fun consumePendingModReload(engine: GameEngine) {
+        if (!pendingModReload) return
+        pendingModReload = false
+        val wasReloading = modReloadInProgress
+        // 应用模组要数秒且会重建引擎里的单位/模组数据；期间让 UI 读走缓存快照，
+        // 避免 UI 线程从 gameLock 直接读正在被渲染线程改写的引擎状态。
+        modReloadInProgress = true
+        try {
+            runCatching {
+                logger.info { "Applying deferred mod reload before loading a new game" }
+                io.github.rwx.p2p.transfer.TransferRevision.changed()
+                engine.stopAndReset()
+                engine.modManager.applyMods(false, false)
+                engine.settingsEngine?.save()
+            }.onFailure { error ->
+                pendingModReload = true
+                logger.warn(error) { "Failed to apply deferred mod reload" }
+            }
+        } finally {
+            modReloadInProgress = wasReloading
+        }
     }
 
     open fun requestSurrender() {
@@ -1607,7 +1766,13 @@ abstract class GameSession {
     }
 
     open fun isMapLoaded(mapPath: String? = runningMapPath()): Boolean {
-        if (loadState.asyncMapLoadInProgress) {
+        val state = loadState
+        if (state.asyncMapLoadInProgress) {
+            return false
+        }
+        // 已经请求了新的一局（令牌不同）但还没加载完：即使引擎里还留着同地图的旧对局，
+        // 也不能当成“新对局已就绪”，否则新局会被旧局顶替。
+        if (state.sessionToken != state.runningSessionToken) {
             return false
         }
         // Fast, lock-free exits for the per-frame callers: no engine or an engine owned by a
@@ -1873,6 +2038,7 @@ abstract class GameSession {
                 val engine = ensureStarted(viewport)
                 applyViewport(engine, viewport)
                 val loadStartedAt = System.nanoTime()
+                consumePendingModReload(engine)
                 load(engine)
                 loadMs = elapsedMs(loadStartedAt)
                 val firstFrameStartedAt = System.nanoTime()
@@ -1932,6 +2098,9 @@ abstract class GameSession {
         val mapPath = staged.pendingMapPath ?: return
         val snapshot = staged.pendingMapSnapshot?.takeIf { it.mapPath == mapPath }
         val battleRoomConfig = staged.pendingRendererBattleRoomConfig?.takeIf { it.room.mapPath == mapPath }
+        // 同地图的新对局（令牌不同）必须真正重载，不能复用旧对局的世界。
+        val sameLoadedSession = staged.runningMapPath == mapPath && engine.hasLoadedLevel &&
+                staged.sessionToken == staged.runningSessionToken
         // Consume only the values read above: a request staged concurrently by another thread must
         // survive this clear instead of being wiped along with the one being handled.
         updateLoadState { current ->
@@ -1939,17 +2108,18 @@ abstract class GameSession {
                 pendingMapPath = current.pendingMapPath.takeUnless { it == mapPath },
                 pendingMapSnapshot = current.pendingMapSnapshot
                     ?.takeUnless { it === staged.pendingMapSnapshot },
-                pendingRendererBattleRoomConfig = if (staged.runningMapPath == mapPath && engine.hasLoadedLevel) {
+                pendingRendererBattleRoomConfig = if (sameLoadedSession) {
                     current.pendingRendererBattleRoomConfig?.takeUnless { it === staged.pendingRendererBattleRoomConfig }
                 } else {
                     current.pendingRendererBattleRoomConfig
                 },
             )
         }
-        if (staged.runningMapPath == mapPath && engine.hasLoadedLevel) {
+        if (sameLoadedSession) {
             return
         }
         runCatching {
+            consumePendingModReload(engine)
             if (snapshot != null) {
                 loadMapSnapshot(engine, snapshot)
             } else if (battleRoomConfig != null) {
@@ -1979,6 +2149,7 @@ abstract class GameSession {
                 menuBackgroundActive = false,
                 activeRendererBattleRoomConfig = null,
                 runningMapPath = mapPath,
+                runningSessionToken = it.sessionToken,
             )
         }
         engine.isStopped = false
@@ -1993,6 +2164,7 @@ abstract class GameSession {
                 menuBackgroundActive = false,
                 activeRendererBattleRoomConfig = null,
                 runningMapPath = saveName,
+                runningSessionToken = it.sessionToken,
             )
         }
         engine.networkEngine?.disconnectNetworking("loading new save")
@@ -2009,6 +2181,7 @@ abstract class GameSession {
             it.copy(
                 menuBackgroundActive = false,
                 runningMapPath = config.room.mapPath,
+                runningSessionToken = it.sessionToken,
             )
         }
         engine.currentMapPath = config.room.mapPath
@@ -2032,6 +2205,7 @@ abstract class GameSession {
                 activeRendererBattleRoomConfig = config,
                 pendingRendererBattleRoomConfig = null,
                 runningMapPath = resolvedMapPath,
+                runningSessionToken = it.sessionToken,
             )
         }
     }
@@ -2041,6 +2215,7 @@ abstract class GameSession {
             it.copy(
                 menuBackgroundActive = false,
                 runningMapPath = snapshot.mapPath,
+                runningSessionToken = it.sessionToken,
                 pendingRendererBattleRoomConfig = null,
                 activeRendererBattleRoomConfig = snapshot.battleRoomConfig,
             )
@@ -2051,7 +2226,8 @@ abstract class GameSession {
         val resolvedMapPath = activeRunningMapPath(engine) ?: snapshot.mapPath
         updateLoadState {
             it.copy(
-                runningMapPath = resolvedMapPath
+                runningMapPath = resolvedMapPath,
+                runningSessionToken = it.sessionToken,
             )
         }
     }
@@ -2061,6 +2237,7 @@ abstract class GameSession {
             it.copy(
                 menuBackgroundActive = false,
                 runningMapPath = replayName,
+                runningSessionToken = it.sessionToken,
             )
         }
         engine.isGameStarted = false

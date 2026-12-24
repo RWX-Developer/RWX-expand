@@ -73,8 +73,8 @@ final class SendWorker implements Runnable {
                     Object object;
                     Object object2;
                     PacketData au2 = (PacketData) this.networkConnection.outboundQueue.remove();
-                    if (au2 instanceof SplitPacketData) {
-                        object2 = (SplitPacketData) au2;
+                    if (au2 instanceof SplitPacketData splitPacketData) {
+                        object2 = splitPacketData;
                         if (this.networkConnection.lastPacket == ((SplitPacketData) object2).originalPacket && this.networkConnection.optimizeSplitContinuation) {
                             object = new GameOutputStream();
                             ((GameOutputStream) object).writeInt(((SplitPacketData) object2).steamChannelId);
@@ -90,10 +90,9 @@ final class SendWorker implements Runnable {
                     } else if (this.networkConnection.trackLastPacket) {
                         this.networkConnection.lastPacket = au2;
                     }
-                    if (this.networkConnection.socket instanceof SteamSocket) {
-                        object2 = (SteamSocket) this.networkConnection.socket;
-                        ((SteamSocket) object2).sendPacket(au2);
-                    } else if (this.networkConnection.socket instanceof ReliableSocket) {
+                    if (this.networkConnection.socket instanceof SteamSocket steamSocket) {
+                        steamSocket.sendPacket(au2);
+                    } else if (this.networkConnection.socket instanceof ReliableSocket reliableSocket) {
                         boolean bl = false;
                         if (au2.bytes.length > 500) {
                             object = new ByteArrayBuilder(8 + au2.bytes.length);
@@ -109,7 +108,7 @@ final class SendWorker implements Runnable {
                         dataOutputStream.write(au2.bytes);
                         dataOutputStream.flush();
                         dataOutputStream.close();
-                        ReliableSocket h2 = (ReliableSocket) this.networkConnection.socket;
+                        ReliableSocket h2 = reliableSocket;
                         h2.sendDataBytes(((ByteArrayBuilder) object).buffer, 0, ((ByteArrayBuilder) object).b(), bl2);
                         if (bl) {
                             ((ByteArrayBuilder) object).close();

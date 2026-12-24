@@ -191,8 +191,8 @@ public class AttachmentAction extends LogicAction {
                 customUnit.bx();
             }
             if (customUnit.transportContainer != null) {
-                if (customUnit.transportContainer instanceof TransportUnitInterface) {
-                    ((TransportUnitInterface) customUnit.transportContainer).e(customUnit);
+                if (customUnit.transportContainer instanceof TransportUnitInterface transportUnitInterface) {
+                    transportUnitInterface.e(customUnit);
                     return true;
                 }
                 GameEngine.logWarningAndStack("transportedBy is not a TransportInterface");

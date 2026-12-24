@@ -1358,7 +1358,7 @@ public final class CustomUnitConfig implements UnitType {
                         baseUnitA.posY = gameEngine.tileMap.cursorTileY;
                         baseUnitA.posX += baseUnitA.getTileOffsetX();
                         baseUnitA.posY += baseUnitA.getTileOffsetY();
-                        if (spawnPointType == SpawnPointType.emptyResourcePools_asNeutral && (baseUnitA instanceof OrderableUnit) && ((OrderableUnit) baseUnitA).hasBlockingUnitNearby((BaseUnit) null, (PlayerTeam) null)) {
+                        if (spawnPointType == SpawnPointType.emptyResourcePools_asNeutral && (baseUnitA instanceof OrderableUnit orderableUnit) && (orderableUnit).hasBlockingUnitNearby((BaseUnit) null, (PlayerTeam) null)) {
                             baseUnitA.removeFromGame();
                         } else {
                             PlayerTeam.c(baseUnitA);
@@ -1892,8 +1892,8 @@ public final class CustomUnitConfig implements UnitType {
         if (!this.relatedUnits.contains(unitType) && unitType != this) {
             this.relatedUnits.add(unitType);
         }
-        if (unitType instanceof CustomUnitConfig) {
-            for (UnitType unitType2 : ((CustomUnitConfig) unitType).relatedUnits) {
+        if (unitType instanceof CustomUnitConfig customUnitConfig1) {
+            for (UnitType unitType2 : (customUnitConfig1).relatedUnits) {
                 if (!this.relatedUnits.contains(unitType2) && unitType != this) {
                     this.relatedUnits.add(unitType2);
                 }
@@ -1920,8 +1920,7 @@ public final class CustomUnitConfig implements UnitType {
     /* JADX INFO: renamed from: A */
     public static void load() {
         for (BaseUnit baseUnit : BaseUnit.getGlobalUnitList()) {
-            if (baseUnit instanceof CustomUnit) {
-                CustomUnit customUnit = (CustomUnit) baseUnit;
+            if (baseUnit instanceof CustomUnit customUnit) {
                 CustomUnitConfig customUnitConfig = customUnit.unitConfig;
                 if (!activeConfigs.contains(customUnitConfig)) {
                     CustomUnitConfig customUnitConfigA = a(customUnitConfig);
@@ -1972,8 +1971,7 @@ public final class CustomUnitConfig implements UnitType {
     /* JADX INFO: renamed from: h */
     public AbstractUnitAction findCustomActionByDisplayName(String str) {
         for (AbstractUnitAction abstractUnitAction : a(this.techLevel)) {
-            if (abstractUnitAction instanceof CustomAction) {
-                CustomAction customAction = (CustomAction) abstractUnitAction;
+            if (abstractUnitAction instanceof CustomAction customAction) {
                 if (customAction.actionDef.displayName.equalsIgnoreCase(str)) {
                     return customAction;
                 }

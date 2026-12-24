@@ -103,8 +103,7 @@ public class FactoryQueueManager {
         if (this.a instanceof ExperimentalLandFactory) {
             baseUnit.spawnExitLockTimer += 40.0f;
         }
-        if (baseUnit instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+        if (baseUnit instanceof OrderableUnit orderableUnit) {
             orderableUnit.j(90.0f);
             if (orderableUnit.getMoveSpeed() < 0.75d) {
                 baseUnit.spawnExitLockTimer += 30.0f;
@@ -438,8 +437,7 @@ public class FactoryQueueManager {
     }
 
     public Projectile a(AbstractUnitAction abstractUnitAction, boolean z, PointF pointF, BaseUnit baseUnit) {
-        if (abstractUnitAction instanceof PopupQueueAction) {
-            PopupQueueAction popupQueueAction = (PopupQueueAction) abstractUnitAction;
+        if (abstractUnitAction instanceof PopupQueueAction popupQueueAction) {
             if (!z) {
                 // RWX 2026-12-21：显式拦截锁定动作（canAfford 内部虽已判 isNotAvailable，这里不再只依赖隐式路径）
                 if (!abstractUnitAction.isNotAvailable(this.a)
@@ -474,8 +472,7 @@ public class FactoryQueueManager {
     }
 
     public void a(AbstractUnitAction abstractUnitAction, boolean z) {
-        if (abstractUnitAction instanceof PopupQueueAction) {
-            PopupQueueAction popupQueueAction = (PopupQueueAction) abstractUnitAction;
+        if (abstractUnitAction instanceof PopupQueueAction popupQueueAction) {
             if (!z) {
                 // RWX 2026-12-21：同上，锁定动作不入队
                 if (!abstractUnitAction.isNotAvailable(this.a)

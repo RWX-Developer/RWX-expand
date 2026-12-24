@@ -308,8 +308,8 @@ public abstract class LogicBoolean implements Cloneable {
     }
 
     public static Float getStaticNumber(LogicBoolean logicBoolean) {
-        if (logicBoolean instanceof StaticValueBoolean) {
-            return Float.valueOf(((StaticValueBoolean) logicBoolean).staticNumber);
+        if (logicBoolean instanceof StaticValueBoolean staticValueBoolean) {
+            return Float.valueOf((staticValueBoolean).staticNumber);
         }
         return null;
     }
@@ -583,8 +583,8 @@ public abstract class LogicBoolean implements Cloneable {
                 if (argumentTextWithMapping instanceof String) {
                     strValueToStringDebug = argumentTextWithMapping.toString();
                 }
-                if (argumentTextWithMapping instanceof LogicBoolean) {
-                    strValueToStringDebug = ((LogicBoolean) argumentTextWithMapping).valueToStringDebug(orderableUnit);
+                if (argumentTextWithMapping instanceof LogicBoolean logicBoolean1) {
+                    strValueToStringDebug = (logicBoolean1).valueToStringDebug(orderableUnit);
                 }
                 str = str + str2 + "=" + strValueToStringDebug;
             }

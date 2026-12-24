@@ -28,7 +28,7 @@ internal class GameLaunchController(
             pendingStartController.clear()
             return
         }
-        if (startNew && (launchConfig == null || gameSession.canResume())) {
+        if (startNew && (launchConfig == null || gameSession.hasRetainedGame() || gameSession.isPreparingMap())) {
             gameSession.prepareForNewSession()
         }
         if (!startNew && gameSession.isMapLoaded(mapPath)) {

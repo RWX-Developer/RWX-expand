@@ -97,8 +97,8 @@ public class FilteredUnitAction extends AbstractUnitAction {
 
     @Override // com.corrodinggames.rts.game.units.actions.AbstractUnitAction
     public boolean equals(Object obj) {
-        if (obj instanceof FilteredUnitAction) {
-            return this.a.equals(((FilteredUnitAction) obj).a);
+        if (obj instanceof FilteredUnitAction filteredUnitAction) {
+            return this.a.equals((filteredUnitAction).a);
         }
         return false;
     }

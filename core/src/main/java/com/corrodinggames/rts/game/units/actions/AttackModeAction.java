@@ -84,8 +84,7 @@ public class AttackModeAction extends AbstractUnitAction {
         AttackMode attackModeA = a(r());
         Command commandCreateCommandForTeam = gameEngine.commandController.createCommandForTeam(baseUnit.team);
         for (BaseUnit baseUnit2 : BaseUnit.bE) {
-            if (baseUnit2 instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+            if (baseUnit2 instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected) {
                     commandCreateCommandForTeam.addUnitToCommand(orderableUnit);
                 }
@@ -120,8 +119,7 @@ public class AttackModeAction extends AbstractUnitAction {
         }
         AttackMode attackMode = null;
         for (BaseUnit baseUnit : BaseUnit.bE) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected) {
                     if (attackMode == null || attackMode == orderableUnit.attackMode) {
                         attackMode = orderableUnit.attackMode;

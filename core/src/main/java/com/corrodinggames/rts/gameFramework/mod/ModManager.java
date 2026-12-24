@@ -895,8 +895,8 @@ public class ModManager {
             try {
                 this.jvmModLoader.initializeMod((JvmMod) mod);
                 Api api = ((JvmMod) mod).getApi();
-                if (api instanceof ApiImpl) {
-                    ((ApiImpl) api).materializeDeclarations();
+                if (api instanceof ApiImpl apiImpl) {
+                    (apiImpl).materializeDeclarations();
                 }
                 modInfo.disabledOrNotLoaded = false;
                 activated++;
@@ -914,8 +914,8 @@ public class ModManager {
             ModInfo modInfo = this.jvmModInfos.get(mod);
             if (mod instanceof JvmMod && modInfo != null && modInfo.isEnabled()) {
                 Api api = ((JvmMod) mod).getApi();
-                if (api instanceof ApiImpl) {
-                    ((ApiImpl) api).verifyUnitDeclarationsActivated();
+                if (api instanceof ApiImpl apiImpl1) {
+                    (apiImpl1).verifyUnitDeclarationsActivated();
                 }
             }
         }
@@ -945,9 +945,9 @@ public class ModManager {
             GameEngine.log("Failed to dispose JVM mod " + modId + ": " + e.getMessage());
         }
         Api api = ((JvmMod) target).getApi();
-        if (api instanceof ApiImpl) {
+        if (api instanceof ApiImpl apiImpl2) {
             ModScheduler.cancelFor(api);
-            UnitEventRuntime.unregister((ApiImpl) api);
+            UnitEventRuntime.unregister(apiImpl2);
         }
         this.jvmMods.remove(target);
         this.jvmModInfos.remove(target);

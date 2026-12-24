@@ -137,7 +137,7 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
                     Iterator it = customUnit.transportedUnits.iterator();
                     while (it.hasNext()) {
                         BaseUnit baseUnit = (BaseUnit) it.next();
-                        if ((baseUnit instanceof OrderableUnit) && baseUnit.parentEntity == null && customUnit.a((OrderableUnit) baseUnit, attachmentSlotDefinition)) {
+                        if ((baseUnit instanceof OrderableUnit orderableUnit) && baseUnit.parentEntity == null && customUnit.a(orderableUnit, attachmentSlotDefinition)) {
                             baseUnit.transportContainer = null;
                             break;
                         }
@@ -191,8 +191,8 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
                     if (attachmentSlotDefinition2.A) {
                         if (orderableUnit.drawLayer <= customUnit.drawLayer) {
                             int i3 = 0;
-                            if (orderableUnit instanceof CustomUnit) {
-                                i3 = ((CustomUnit) orderableUnit).unitConfig.drawLayer;
+                            if (orderableUnit instanceof CustomUnit customUnit1) {
+                                i3 = (customUnit1).unitConfig.drawLayer;
                             }
                             orderableUnit.drawLayer = customUnit.drawLayer;
                             orderableUnit.drawOrder = customUnit.drawOrder + 1 + i3;
@@ -235,8 +235,7 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
                             orderableUnit.turretRotation = 5.0f;
                         }
                     }
-                    if (orderableUnit instanceof CustomUnit) {
-                        CustomUnit customUnit2 = (CustomUnit) orderableUnit;
+                    if (orderableUnit instanceof CustomUnit customUnit2) {
                         if (attachmentSlotDefinition2.s) {
                             customUnit2.dP = customUnit2.posX;
                             customUnit2.dP = customUnit2.posY;

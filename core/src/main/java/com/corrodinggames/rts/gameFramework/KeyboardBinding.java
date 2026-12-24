@@ -10,7 +10,7 @@ public class KeyboardBinding extends InputBinding {
 
     @Override // com.corrodinggames.rts.gameFramework.InputBinding
     public boolean a(InputBinding inputBinding) {
-        if (!(inputBinding instanceof KeyboardBinding) || this.keyCode != ((KeyboardBinding) inputBinding).keyCode) {
+        if (!(inputBinding instanceof KeyboardBinding keyboardBinding) || this.keyCode != (keyboardBinding).keyCode) {
             return false;
         }
         return super.a(inputBinding);

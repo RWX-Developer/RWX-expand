@@ -378,8 +378,7 @@ public final class LayerBufferManager {
         int size = GameObject.fastGameObjectList.size();
         for (int i3 = 0; i3 < size; i3++) {
             GameObject gameObject = gameObjectArrA[i3];
-            if (gameObject instanceof ScorchMark) {
-                ScorchMark scorchMark = (ScorchMark) gameObject;
+            if (gameObject instanceof ScorchMark scorchMark) {
                 if (worldBoundsRect.b((int) scorchMark.posX, (int) scorchMark.posY)) {
                     scorchMark.a(graphicsEngine, layerBufferCell.getWorldLeft(), layerBufferCell.getWorldTop(), this.renderScale);
                 }

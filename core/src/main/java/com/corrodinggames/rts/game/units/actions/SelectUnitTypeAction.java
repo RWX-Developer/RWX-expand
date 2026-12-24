@@ -169,8 +169,7 @@ public class SelectUnitTypeAction extends AbstractUnitAction {
         int size = gameEngine.gameUI.selectedUnitsList.size();
         for (int i = 0; i < size; i++) {
             BaseUnit baseUnit = baseUnitArrA[i];
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected) {
                     if (orderableUnit.r() == this.a) {
                         this.c++;

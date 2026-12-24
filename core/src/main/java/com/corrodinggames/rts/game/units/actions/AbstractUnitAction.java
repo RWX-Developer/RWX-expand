@@ -340,8 +340,7 @@ public abstract class AbstractUnitAction implements Comparable<AbstractUnitActio
         int size = gameEngine.gameUI.selectedUnitsList.size();
         for (int i2 = 0; i2 < size; i2++) {
             BaseUnit baseUnit = baseUnitArrA[i2];
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (costForUnit == null) {
                     costForUnit = getDisplayName(orderableUnit);
                 }

@@ -12,8 +12,8 @@ class ResourceConditionEntry {
 
     public ResourceConditionEntry(Resource resource, LogicBoolean logicBoolean) {
         this.a = resource;
-        if (this.c instanceof LogicBoolean.StaticValueBoolean) {
-            this.b = ((LogicBoolean.StaticValueBoolean) this.c).getStaticValue();
+        if (this.c instanceof LogicBoolean.StaticValueBoolean staticValueBoolean) {
+            this.b = (staticValueBoolean).getStaticValue();
         } else {
             this.c = logicBoolean;
         }

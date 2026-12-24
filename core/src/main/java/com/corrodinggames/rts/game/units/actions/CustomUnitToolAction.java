@@ -54,8 +54,7 @@ public abstract class CustomUnitToolAction extends AbstractUnitAction {
     public OrderableUnit K() {
         OrderableUnit orderableUnit = null;
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit2) {
                 if (orderableUnit2.isSelected) {
                     orderableUnit = orderableUnit2;
                 }

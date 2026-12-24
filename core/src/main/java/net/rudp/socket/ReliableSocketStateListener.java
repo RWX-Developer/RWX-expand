@@ -19,7 +19,7 @@ public class ReliableSocketStateListener implements net.rudp.socket.ReliableSock
     @Override // net.rudp.socket.ReliableSocketListener
     /* JADX INFO: renamed from: a */
     public void onConnected(ReliableSocket reliableSocket) {
-        if (reliableSocket instanceof ReliableSocketConnection) {
+        if (reliableSocket instanceof ReliableSocketConnection reliableSocketConnection) {
             synchronized (this.serverSocket.acceptedConnections) {
                 while (this.serverSocket.acceptedConnections.size() > 50) {
                     try {
@@ -28,7 +28,7 @@ public class ReliableSocketStateListener implements net.rudp.socket.ReliableSock
                         e.printStackTrace();
                     }
                 }
-                this.serverSocket.acceptedConnections.add((ReliableSocketConnection) reliableSocket);
+                this.serverSocket.acceptedConnections.add(reliableSocketConnection);
                 this.serverSocket.acceptedConnections.notify();
             }
         }
@@ -42,16 +42,16 @@ public class ReliableSocketStateListener implements net.rudp.socket.ReliableSock
     @Override // net.rudp.socket.ReliableSocketListener
     /* JADX INFO: renamed from: c */
     public void onClosed(ReliableSocket reliableSocket) {
-        if (reliableSocket instanceof ReliableSocketConnection) {
-            this.serverSocket.unregisterActiveConnection(((ReliableSocketConnection) reliableSocket).getPeerAddress());
+        if (reliableSocket instanceof ReliableSocketConnection reliableSocketConnection1) {
+            this.serverSocket.unregisterActiveConnection((reliableSocketConnection1).getPeerAddress());
         }
     }
 
     @Override // net.rudp.socket.ReliableSocketListener
     /* JADX INFO: renamed from: d */
     public void onConnectionLost(ReliableSocket reliableSocket) {
-        if (reliableSocket instanceof ReliableSocketConnection) {
-            this.serverSocket.unregisterActiveConnection(((ReliableSocketConnection) reliableSocket).getPeerAddress());
+        if (reliableSocket instanceof ReliableSocketConnection reliableSocketConnection2) {
+            this.serverSocket.unregisterActiveConnection((reliableSocketConnection2).getPeerAddress());
         }
     }
 

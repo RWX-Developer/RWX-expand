@@ -69,8 +69,8 @@ public abstract class CompareJoinerBoolean extends LogicBoolean.JoinerBoolean {
             if (returnType == LogicBoolean.ReturnType.bool) {
                 LogicBoolean.StaticBoolean staticBoolean = null;
                 for (LogicBoolean logicBoolean3 : this.children) {
-                    if (logicBoolean3 instanceof LogicBoolean.StaticBoolean) {
-                        staticBoolean = (LogicBoolean.StaticBoolean) logicBoolean3;
+                    if (logicBoolean3 instanceof LogicBoolean.StaticBoolean staticBoolean1) {
+                        staticBoolean = staticBoolean1;
                     }
                 }
                 if (staticBoolean == null || (this instanceof CompareEqualBoolean)) {
@@ -158,13 +158,13 @@ public abstract class CompareJoinerBoolean extends LogicBoolean.JoinerBoolean {
         }
         LogicBoolean left = logicBooleanArr[0];
         LogicBoolean right = logicBooleanArr[1];
-        if (right instanceof LogicBoolean.StaticValueBoolean && left instanceof LogicBoolean.AbstractNumberBoolean) {
-            ((LogicBoolean.AbstractNumberBoolean) left).rwxPushThreshold(strOp, ((LogicBoolean.StaticValueBoolean) right).getStaticValue());
+        if (right instanceof LogicBoolean.StaticValueBoolean staticValueBoolean && left instanceof LogicBoolean.AbstractNumberBoolean abstractNumberBoolean2) {
+            (abstractNumberBoolean2).rwxPushThreshold(strOp, (staticValueBoolean).getStaticValue());
             return;
         }
-        if (left instanceof LogicBoolean.StaticValueBoolean && right instanceof LogicBoolean.AbstractNumberBoolean) {
+        if (left instanceof LogicBoolean.StaticValueBoolean staticValueBoolean2 && right instanceof LogicBoolean.AbstractNumberBoolean abstractNumberBoolean3) {
             String strFlip = strOp.equals(">") ? "<" : (strOp.equals("<") ? ">" : (strOp.equals(">=") ? "<=" : ">="));
-            ((LogicBoolean.AbstractNumberBoolean) right).rwxPushThreshold(strFlip, ((LogicBoolean.StaticValueBoolean) left).getStaticValue());
+            (abstractNumberBoolean3).rwxPushThreshold(strFlip, (staticValueBoolean2).getStaticValue());
         }
     }
 
@@ -175,8 +175,8 @@ public abstract class CompareJoinerBoolean extends LogicBoolean.JoinerBoolean {
             return;
         }
         for (LogicBoolean logicBoolean : logicBooleanArr) {
-            if (logicBoolean instanceof LogicBoolean.AbstractNumberBoolean) {
-                ((LogicBoolean.AbstractNumberBoolean) logicBoolean).rwxMarkExactNeeded();
+            if (logicBoolean instanceof LogicBoolean.AbstractNumberBoolean abstractNumberBoolean) {
+                (abstractNumberBoolean).rwxMarkExactNeeded();
             }
         }
     }

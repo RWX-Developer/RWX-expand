@@ -611,8 +611,7 @@ public class CustomUnitConfigParser {
     /* JADX INFO: renamed from: a */
     public static void refreshCustomUnitsForConfig(UnitType unitType, CustomUnitConfig customUnitConfig, boolean z) {
         for (BaseUnit baseUnit : BaseUnit.getGlobalUnitList()) {
-            if (baseUnit instanceof CustomUnit) {
-                CustomUnit customUnit = (CustomUnit) baseUnit;
+            if (baseUnit instanceof CustomUnit customUnit) {
                 if (customUnit.unitConfig == unitType) {
                     PlayerTeam.b((BaseUnit) customUnit);
                     customUnit.a(customUnitConfig, false, z);
@@ -766,8 +765,7 @@ public class CustomUnitConfigParser {
         GameEngine gameEngine = GameEngine.getInstance();
         try {
             unitType.h();
-            if (unitType instanceof CustomUnitConfig) {
-                CustomUnitConfig customUnitConfig = (CustomUnitConfig) unitType;
+            if (unitType instanceof CustomUnitConfig customUnitConfig) {
                 if (customUnitConfig.aiUpgradedFrom != null) {
                     UnitType unitTypeByName = CustomUnitConfig.getUnitTypeByName(customUnitConfig.aiUpgradedFrom);
                     if (unitTypeByName == null) {
@@ -784,8 +782,7 @@ public class CustomUnitConfigParser {
                 }
             }
             for (CustomUnitConfig customUnitConfig2 : CustomUnitConfig.activeConfigs) {
-                if (unitType instanceof CustomUnitConfig) {
-                    CustomUnitConfig customUnitConfig3 = (CustomUnitConfig) unitType;
+                if (unitType instanceof CustomUnitConfig customUnitConfig3) {
                     if (customUnitConfig2.aiUpgradedFrom != null && customUnitConfig2.aiUpgradedFrom.equalsIgnoreCase(customUnitConfig3.getUnitTypeDescriptionShort())) {
                         customUnitConfig3.b(customUnitConfig2);
                     }
@@ -831,8 +828,7 @@ public class CustomUnitConfigParser {
                     }
                 }
             }
-            if (unitType instanceof CustomUnitConfig) {
-                CustomUnitConfig customUnitConfig4 = (CustomUnitConfig) unitType;
+            if (unitType instanceof CustomUnitConfig customUnitConfig4) {
                 for (CustomActionDef customActionDef : customUnitConfig4.customActionDefs) {
                     if (customActionDef.stringId != null && customActionDef.stringId.equalsIgnoreCase("setRally")) {
                         for (int i2 = 1; i2 <= 3; i2++) {
@@ -908,8 +904,7 @@ public class CustomUnitConfigParser {
                     }
                 }
             }
-            if (unitType instanceof CustomUnitConfig) {
-                CustomUnitConfig customUnitConfig5 = (CustomUnitConfig) unitType;
+            if (unitType instanceof CustomUnitConfig customUnitConfig5) {
                 customUnitConfig5.canBuildUnits = false;
                 for (int i6 = 1; i6 <= 3; i6++) {
                     for (AbstractUnitAction abstractUnitAction : unitType.a(i6)) {
@@ -926,9 +921,9 @@ public class CustomUnitConfigParser {
             boolean z5 = gameEngine.isInGameOrLobby() && gameEngine.networkEngine.roomSettings.useDisplayedCostAsResourceCost;
             for (int i7 = 1; i7 <= 3; i7++) {
                 for (AbstractUnitAction abstractUnitAction2 : unitType.a(i7)) {
-                    if (abstractUnitAction2.unitAction instanceof ActionWithCost) {
+                    if (abstractUnitAction2.unitAction instanceof ActionWithCost actionWithCost) {
                         GameEngine.logErrorColored("=== ChainedActionConfig already on: " + unitType.getUnitTypeDescriptionShort() + " action:" + abstractUnitAction2.getDisplayName());
-                        abstractUnitAction2.unitAction = ((ActionWithCost) abstractUnitAction2.unitAction).wrappedAction;
+                        abstractUnitAction2.unitAction = actionWithCost.wrappedAction;
                     }
                     if (z5) {
                         UnitPrice displayText = abstractUnitAction2.getPrice();
@@ -2742,8 +2737,8 @@ public class CustomUnitConfigParser {
     /* JADX INFO: renamed from: a */
     public static void reportUnitLoadErrorForType(String str, Exception exc, UnitType unitType) {
         ModInfo modInfo = null;
-        if (unitType instanceof CustomUnitConfig) {
-            modInfo = ((CustomUnitConfig) unitType).modInfo;
+        if (unitType instanceof CustomUnitConfig customUnitConfig1) {
+            modInfo = (customUnitConfig1).modInfo;
         }
         reportUnitLoadError(str, exc, modInfo);
     }
@@ -2797,8 +2792,7 @@ public class CustomUnitConfigParser {
         } else {
             str2 = "Error loading core unit: " + strApplyCopyFromSectionChain + ": \n" + errorMessage + " (This might be from placing a mod in 'assets/', they should go under 'mods/')";
         }
-        if (exc instanceof ConfigParseException) {
-            ConfigParseException configParseException = (ConfigParseException) exc;
+        if (exc instanceof ConfigParseException configParseException) {
             if (configParseException.filePath != null || configParseException.errorContext != null) {
                 str2 = str2 + " (section:" + configParseException.filePath + ", key:" + configParseException.errorContext + ")";
             }
@@ -3475,8 +3469,8 @@ public class CustomUnitConfigParser {
                 }
             }
         });
-        if (error[0] instanceof RuntimeException) {
-            throw (RuntimeException) error[0];
+        if (error[0] instanceof RuntimeException runtimeException) {
+            throw runtimeException;
         }
         if (error[0] != null) {
             throw new RuntimeException(error[0]);
@@ -3520,8 +3514,8 @@ public class CustomUnitConfigParser {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        if (error[0] instanceof RuntimeException) {
-            throw (RuntimeException) error[0];
+        if (error[0] instanceof RuntimeException runtimeException) {
+            throw runtimeException;
         }
         if (error[0] != null) {
             throw new RuntimeException(error[0]);
@@ -3687,8 +3681,8 @@ public class CustomUnitConfigParser {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        if (error[0] instanceof RuntimeException) {
-            throw (RuntimeException) error[0];
+        if (error[0] instanceof RuntimeException runtimeException) {
+            throw runtimeException;
         }
         if (error[0] != null) {
             throw new RuntimeException(error[0]);

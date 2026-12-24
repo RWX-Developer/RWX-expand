@@ -1415,8 +1415,7 @@ public abstract class AIStrategyNode extends Serializable {
             return false;
         }
         UnitType t = u.r();
-        if (t instanceof CustomUnitConfig) {
-            CustomUnitConfig c = (CustomUnitConfig) t;
+        if (t instanceof CustomUnitConfig c) {
             if (c.isBuildingUnit || c.effectiveMovementType == UnitMovementType.NONE) {
                 return true;
             }
@@ -1971,8 +1970,7 @@ public abstract class AIStrategyNode extends Serializable {
             UnitTypeEnum unitTypeEnum = null;
             boolean z = false;
             boolean z2 = false;
-            if (this instanceof BaseZone) {
-                BaseZone baseZone = (BaseZone) this;
+            if (this instanceof BaseZone baseZone) {
                 if (i < 6 && unitType == UnitTypeEnum.fabricator) {
                     unitTypeEnum = UnitTypeEnum.fabricator;
                 }
@@ -1981,8 +1979,8 @@ public abstract class AIStrategyNode extends Serializable {
                     if (baseUnitCanAttack == null) {
                         baseUnitCanAttack = BaseUnit.getPrototypeForUnitType(unitType);
                     }
-                    if (baseUnitCanAttack instanceof OrderableUnit) {
-                        orderableUnit = (OrderableUnit) baseUnitCanAttack;
+                    if (baseUnitCanAttack instanceof OrderableUnit orderableUnit1) {
+                        orderableUnit = orderableUnit1;
                     }
                     int iCountUnitsOfType = baseZone.countUnitsOfType(unitTypeEnum);
                     if (orderableUnit != null && iCountUnitsOfType > 1) {

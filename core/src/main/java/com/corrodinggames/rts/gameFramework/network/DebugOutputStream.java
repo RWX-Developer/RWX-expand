@@ -237,9 +237,9 @@ public class DebugOutputStream extends GameOutputStream {
         this.activePrintStream.println("#unitType:");
         if (unitType == null) {
             this.activePrintStream.println(-1);
-        } else if (unitType instanceof CustomUnitConfig) {
+        } else if (unitType instanceof CustomUnitConfig customUnitConfig) {
             this.activePrintStream.println(-2);
-            writeStringUTF(((CustomUnitConfig) unitType).name);
+            writeStringUTF((customUnitConfig).name);
         } else {
             this.activePrintStream.println(((UnitTypeEnum) unitType).ordinal());
         }

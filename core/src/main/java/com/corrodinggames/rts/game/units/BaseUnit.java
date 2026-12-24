@@ -1027,7 +1027,7 @@ public abstract class BaseUnit extends SizedObject {
             short shortValue = gameInputStream.readShortValue();
             if (shortValue != -1) {
                 boolean z = false;
-                if (unitEntity != null && (this instanceof OrderableUnit) && (attachmentSlotDefinitionA = unitEntity.a(shortValue)) != null && unitEntity.a((OrderableUnit) this, attachmentSlotDefinitionA)) {
+                if (unitEntity != null && (this instanceof OrderableUnit orderableUnit) && (attachmentSlotDefinitionA = unitEntity.a(shortValue)) != null && unitEntity.a(orderableUnit, attachmentSlotDefinitionA)) {
                     z = true;
                 }
                 if (!z) {
@@ -1123,8 +1123,8 @@ public abstract class BaseUnit extends SizedObject {
         }
         this.currentHealth = f;
         // RWX：受击/治疗事件唤醒——深度休眠单位被攻击必须立即恢复更新，不能等 stride 周期。
-        if (this instanceof OrderableUnit) {
-            ((OrderableUnit) this).rwxLodWake();
+        if (this instanceof OrderableUnit orderableUnit1) {
+            (orderableUnit1).rwxLodWake();
         }
     }
 
@@ -1392,8 +1392,7 @@ public abstract class BaseUnit extends SizedObject {
         GameEngine gameEngine = GameEngine.getInstance();
         UnitCommand unitCommand = null;
         UnitCommand unitCommand2 = null;
-        if (this instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) this;
+        if (this instanceof OrderableUnit orderableUnit) {
             int waypointCount = orderableUnit.getWaypointCount();
             float f = this.posX;
             float f2 = this.posY;
@@ -2463,7 +2462,7 @@ public abstract class BaseUnit extends SizedObject {
         int size = bE.size();
         for (int i2 = 0; i2 < size; i2++) {
             BaseUnit baseUnit = baseUnitArrA[i2];
-            if (baseUnit.team == playerTeam && (baseUnit instanceof OrderableUnit) && (currentWaypoint = ((OrderableUnit) baseUnit).getCurrentWaypoint()) != null && currentWaypoint.getCommandType() == UnitCommandType.reclaim && currentWaypoint.targetUnit == this && baseUnit != orderableUnit) {
+            if (baseUnit.team == playerTeam && (baseUnit instanceof OrderableUnit orderableUnit1) && (currentWaypoint = (orderableUnit1).getCurrentWaypoint()) != null && currentWaypoint.getCommandType() == UnitCommandType.reclaim && currentWaypoint.targetUnit == this && baseUnit != orderableUnit) {
                 i++;
             }
         }
@@ -2478,7 +2477,7 @@ public abstract class BaseUnit extends SizedObject {
         int size = bE.size();
         for (int i2 = 0; i2 < size; i2++) {
             BaseUnit baseUnit = baseUnitArrA[i2];
-            if (baseUnit.team == playerTeam && (baseUnit instanceof OrderableUnit) && (currentWaypoint = ((OrderableUnit) baseUnit).getCurrentWaypoint()) != null && currentWaypoint.getCommandType() == UnitCommandType.repair && currentWaypoint.targetUnit == this && baseUnit != orderableUnit) {
+            if (baseUnit.team == playerTeam && (baseUnit instanceof OrderableUnit orderableUnit1) && (currentWaypoint = (orderableUnit1).getCurrentWaypoint()) != null && currentWaypoint.getCommandType() == UnitCommandType.repair && currentWaypoint.targetUnit == this && baseUnit != orderableUnit) {
                 i++;
             }
         }

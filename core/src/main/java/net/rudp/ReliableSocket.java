@@ -238,21 +238,24 @@ public class ReliableSocket extends Socket {
         this.connectionStats.reset();
         this.retransmissionTimer.cancel();
         switch (this.connectionState) {
-            case 0:
-            case 4:
+            case 0, 4 -> {
                 this.connectionState = 0;
                 throw new SocketException("Socket closed");
-            case 1:
-            case 3:
-            default:
+            }
+            case 1, 3 -> {
                 return;
-            case 2:
+            }
+            default -> {
+                return;
+            }
+            case 2 -> {
                 processConnectionRefused();
                 this.connectionState = 0;
                 if (z) {
                     throw new SocketTimeoutException();
                 }
                 throw new SocketException("Connection refused");
+            }
         }
     }
 
@@ -816,15 +819,12 @@ public class ReliableSocket extends Socket {
                 return;
             }
             switch (this.connectionState) {
-                case 2: {
+                case 2 -> {
                     synchronized (this) {
                         this.notify();
                     }
-                    break;
                 }
-                case 1:
-                case 3:
-                case 4: {
+                case 1, 3, 4 -> {
                     this.connected = false;
                     synchronized (this.unacknowledgedPackets) {
                         this.unacknowledgedPackets.notifyAll();
@@ -833,7 +833,6 @@ public class ReliableSocket extends Socket {
                         this.inputLock.notify();
                     }
                     this.performCloseCleanup();
-                    break;
                 }
             }
             this.connectionState = 0;
@@ -860,16 +859,15 @@ public class ReliableSocket extends Socket {
     /* JADX INFO: renamed from: a */
     protected void handlePacket(final SYNSegment g) throws IOException {
         switch (this.connectionState) {
-            case 0: {
+            case 0 -> {
                 this.connectionState = 1;
                 this.socketProfile = new ReliableSocketProfile(this.sendWindow, this.receiveWindow, g.getMaxSegmentSize(), g.getGameVersion(), g.getMaxRetransmissions(), g.getMaxCumulativeAcks(), g.getMaxOutOfOrderPackets(), g.getMaxAutoResets(), g.getNullPacketTimeoutMs(), g.getRetransmissionTimeoutMs(), g.getCumulativeAckTimeoutMs());
                 this.connectionStats.setLastSequenceReceived(g.getSequenceNumber());
                 final SYNSegment h = new SYNSegment(this.connectionStats.setNextSequenceToSend(new Random(System.currentTimeMillis()).nextInt(255)), this.socketProfile.getMaxOutstandingSegments(), this.socketProfile.getMaxSegmentSize(), this.socketProfile.getRetransmissionTimeoutMs(), this.socketProfile.getCumulativeAckTimeoutMs(), this.socketProfile.getNullSegmentTimeoutMs(), this.socketProfile.getMaxRetransmissions(), this.socketProfile.getMaxCumulativeAcks(), this.socketProfile.getMaxOutOfOrder(), this.socketProfile.getMaxAutoResets());
                 h.setAcknowledgmentNumber(g.getSequenceNumber());
                 this.closeImpl(h);
-                break;
             }
-            case 1: {
+            case 1 -> {
                 synchronized (this.unacknowledgedPackets) {
                     for (final Segment h2 : this.unacknowledgedPackets) {
                         try {
@@ -879,14 +877,12 @@ public class ReliableSocket extends Socket {
                         }
                     }
                 }
-                break;
             }
-            case 2: {
+            case 2 -> {
                 this.connectionStats.setLastSequenceReceived(g.getSequenceNumber());
                 this.connectionState = 3;
                 this.sendKeepAlivePacket();
                 this.handleConnectionReset();
-                break;
             }
         }
     }
@@ -942,18 +938,15 @@ public class ReliableSocket extends Socket {
         }
         if (h instanceof FINSegment) {
             switch (this.connectionState) {
-                case 2: {
+                case 2 -> {
                     synchronized (this) {
                         this.notify();
                     }
-                    break;
                 }
-                case 0: {
-                    break;
+                case 0 -> {
                 }
-                default: {
+                default -> {
                     this.connectionState = 4;
-                    break;
                 }
             }
         }

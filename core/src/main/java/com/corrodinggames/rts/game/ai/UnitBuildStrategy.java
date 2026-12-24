@@ -51,6 +51,17 @@ public abstract class UnitBuildStrategy {
     // 价格只取决于 (兵种, queue=1)，同 tick 结果一致，缓存不改变任何抽取结果。
     private int[] rwxCreditCache = new int[0];
 
+    // RWX 2026-12-22 抽单位加速：getRandomUnitTypeWithPrice 原本把同一套「过滤+权重」算两遍
+    // （第一遍求权重和、第二遍随机落点）。这里把第一遍的有效候选索引+权重存进复用数组，
+    // 第二遍只遍历数组累加，不再重复调用 matchesMovementType/rwxOwnFactoryAvailableNow/
+    // rwxFactoryQueuedUnitCount/rwxCooldownDiv。同一函数同 tick 内这些值不变 ⇒ 结果逐位一致。
+    private int[] rwxCandIdx = new int[0];
+    private float[] rwxCandWeight = new float[0];
+    /** RWX：抽签等价自检（-Draw.aiDrawVerify=1），默认关；0 mismatch 证明两遍合一结果一致。 */
+    private static final boolean RWX_AI_DRAW_VERIFY = io.github.rwx.probe.RwxFlags.isOn(
+            "RWX_AI_DRAW_VERIFY", "rwx.aiDrawVerify");
+    private static int rwxDrawMismatch = 0;
+
     /* JADX INFO: renamed from: a */
     /** RWX：海军池候选必须「本队某工厂能产」（-Drwx.navalProducible=false 关）。 */
     private static final boolean RWX_NAVAL_PRODUCIBLE = io.github.rwx.probe.RwxFlags.isOnDefault(
@@ -221,6 +232,8 @@ public abstract class UnitBuildStrategy {
         // 过滤后 0 候选 → 返回 null（没有工厂能造就不抽，不再回退到全表）。
         boolean rwxPool = RWX_NAVAL_PRODUCIBLE
                 && this != this.aiController.extractorUnitBuildStrategy;
+        // RWX 2026-12-23：建造者锁——锁定时建造者类型权重为 0，抽签直接跳过。
+        boolean rwxBuilderLocked = this.aiController.rwxIsBuilderLocked(rwxTick);
         // RWX 2026-12-19：防低价值单位堵死产能——同一单位在工厂队列里已有 q 个时：
         //   权重 × 1/(1+q)；q >= RWX_MAX_QUEUED_UNIT 直接跳过（不再抽它）。
         // 实测：长枪级/出发级 权重 2.5 被抽 900+ 次，把 船坞 队列塞满，高价值单位挤不进。
@@ -232,9 +245,17 @@ public abstract class UnitBuildStrategy {
         // 实测：建造者曾被时间加权推高到 3.525 → 后期抽签疯狂抽到建造者「只出建造者」。
         float f = 0.0f;
         int i2 = 0;
+        // RWX 2026-12-22：第一遍收集有效候选与权重（原逻辑逐字保留），第二遍只遍历该数组。
+        if (this.rwxCandIdx.length < rwxN) {
+            this.rwxCandIdx = new int[rwxN + 4];
+            this.rwxCandWeight = new float[rwxN + 4];
+        }
         for (int k = 0; k < rwxN; k++) {
             UnitBuildPriority unitBuildPriority = (UnitBuildPriority) this.unitPriorities.get(k);
             if (rwxPool && AIController.isBuilderType(unitBuildPriority.unitType)) {
+                continue;
+            }
+            if (rwxBuilderLocked && AIController.isBuilderType(unitBuildPriority.unitType)) {
                 continue;
             }
             if (matchesMovementType(unitBuildPriority.unitType, unitMovementType)
@@ -244,7 +265,10 @@ public abstract class UnitBuildStrategy {
                 if (rwxPool && RWX_MAX_QUEUED_UNIT > 0 && q >= RWX_MAX_QUEUED_UNIT) {
                     continue;
                 }
-                f += rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, unitBuildPriority.unitType));
+                float rwxW = rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, unitBuildPriority.unitType));
+                this.rwxCandIdx[i2] = k;
+                this.rwxCandWeight[i2] = rwxW;
+                f += rwxW;
                 i2++;
             }
         }
@@ -253,23 +277,40 @@ public abstract class UnitBuildStrategy {
         }
         float fRandomFloatInRange = Utility.randomFloatInRange(0.0f, f);
         float f2 = 0.0f;
-        for (int k = 0; k < rwxN; k++) {
-            UnitBuildPriority unitBuildPriority2 = (UnitBuildPriority) this.unitPriorities.get(k);
-            if (rwxPool && AIController.isBuilderType(unitBuildPriority2.unitType)) {
-                continue;
+        UnitType rwxNewPick = null;
+        for (int c = 0; c < i2; c++) {
+            f2 += this.rwxCandWeight[c];
+            if (f2 > fRandomFloatInRange) {
+                rwxNewPick = ((UnitBuildPriority) this.unitPriorities.get(this.rwxCandIdx[c])).unitType;
+                break;
             }
-            if (matchesMovementType(unitBuildPriority2.unitType, unitMovementType)
-                    && (i == -1 || rwxCredits[k] <= i)
-                    && (!rwxPool || this.aiController.rwxOwnFactoryAvailableNow(unitBuildPriority2.unitType))) {
-                int q = rwxPool ? this.aiController.rwxFactoryQueuedUnitCount(unitBuildPriority2.unitType) : 0;
-                if (rwxPool && RWX_MAX_QUEUED_UNIT > 0 && q >= RWX_MAX_QUEUED_UNIT) {
-                    continue;
-                }
-                f2 += rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, unitBuildPriority2.unitType));
-                if (f2 > fRandomFloatInRange) {
-                    return unitBuildPriority2.unitType;
+        }
+        if (RWX_AI_DRAW_VERIFY) {
+            // RWX：用旧的两遍逻辑重算（复用同一个随机数，不额外消耗 RNG），对比新结果。
+            float rwxOldSum = 0.0f;
+            UnitType rwxOldPick = null;
+            for (int k = 0; k < rwxN && rwxOldPick == null; k++) {
+                UnitBuildPriority p = (UnitBuildPriority) this.unitPriorities.get(k);
+                if (rwxPool && AIController.isBuilderType(p.unitType)) continue;
+                if (rwxBuilderLocked && AIController.isBuilderType(p.unitType)) continue;
+                if (matchesMovementType(p.unitType, unitMovementType)
+                        && (i == -1 || rwxCredits[k] <= i)
+                        && (!rwxPool || this.aiController.rwxOwnFactoryAvailableNow(p.unitType))) {
+                    int q = rwxPool ? this.aiController.rwxFactoryQueuedUnitCount(p.unitType) : 0;
+                    if (rwxPool && RWX_MAX_QUEUED_UNIT > 0 && q >= RWX_MAX_QUEUED_UNIT) continue;
+                    rwxOldSum += rwxWeights[k] / ((1.0f + q * RWX_QUEUE_DECAY) * rwxCooldownDiv(rwxPool, p.unitType));
+                    if (rwxOldSum > fRandomFloatInRange) {
+                        rwxOldPick = p.unitType;
+                    }
                 }
             }
+            if (rwxOldPick != rwxNewPick && rwxDrawMismatch < 20) {
+                rwxDrawMismatch++;
+                GameEngine.log("RWX_DRAW_MISMATCH strat=" + strategyName + " new=" + rwxNewPick + " old=" + rwxOldPick);
+            }
+        }
+        if (rwxNewPick != null) {
+            return rwxNewPick;
         }
         // 走到这里说明浮点误差/边界——返回 null（不能随便返回 get(size-1)，那可能不是空闲工厂能产的）
         if (rwxPool) {

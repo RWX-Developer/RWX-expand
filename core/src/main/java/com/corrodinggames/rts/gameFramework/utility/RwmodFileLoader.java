@@ -204,17 +204,14 @@ public class RwmodFileLoader extends IFileLoader {
             final ZipHelper zipHelper = (ZipHelper) zipFileCache.remove(strJ);
             if (zipHelper != null) {
                 GameEngine.log("Closing zip file: " + strJ);
-                new Thread(new Runnable() { // from class: com.corrodinggames.rts.gameFramework.utility.ag.1
-                    @Override // java.lang.Runnable
-                    public void run() {
-                        try {
-                            Thread.sleep(1500L);
-                        } catch (InterruptedException e) {
-                            e.printStackTrace();
-                        }
-                        GameEngine.log("Running delayed close of zip: " + strJ);
-                        zipHelper.a();
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(1500L);
+                    } catch (InterruptedException e) {
+                        e.printStackTrace();
                     }
+                    GameEngine.log("Running delayed close of zip: " + strJ);
+                    zipHelper.a();
                 }).start();
             }
         }

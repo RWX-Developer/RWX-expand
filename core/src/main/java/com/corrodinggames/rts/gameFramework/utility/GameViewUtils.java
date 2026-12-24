@@ -422,8 +422,7 @@ public final class GameViewUtils {
 
     public static void a(BaseUnit baseUnit, OrderableUnit orderableUnit) {
         baseUnit.transportContainer = null;
-        if (baseUnit instanceof OrderableUnit) {
-            OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit;
+        if (baseUnit instanceof OrderableUnit orderableUnit2) {
             if (orderableUnit2.parentEntity == orderableUnit) {
                 if (orderableUnit2.dn() == null) {
                     GameEngine.log("Unload, attachment data is null");

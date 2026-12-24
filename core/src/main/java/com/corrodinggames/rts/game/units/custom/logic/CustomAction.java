@@ -444,7 +444,7 @@ public class CustomAction extends PopupQueueAction {
     @Override // com.corrodinggames.rts.game.units.actions.AbstractUnitAction
     /* JADX INFO: renamed from: h */
     public Texture getExtraIconTexture(BaseUnit baseUnit) {
-        if (this.actionDef.iconExtraIsVisible != null && (baseUnit instanceof CustomUnit) && !LagHidingManager.readLogicBooleanWithSnapshot(this.actionDef.iconExtraIsVisible, (CustomUnit) baseUnit)) {
+        if (this.actionDef.iconExtraIsVisible != null && (baseUnit instanceof CustomUnit customUnit1) && !LagHidingManager.readLogicBooleanWithSnapshot(this.actionDef.iconExtraIsVisible, customUnit1)) {
             return null;
         }
         return this.actionDef.iconExtraImage;

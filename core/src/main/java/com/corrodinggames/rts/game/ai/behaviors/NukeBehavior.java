@@ -59,7 +59,7 @@ public class NukeBehavior extends UnitAIBehavior {
     /* JADX INFO: renamed from: f */
     public void tryLaunchAmmo(AIController aIController, OrderableUnit orderableUnit) {
         AbstractUnitAction abstractUnitActionA;
-        if ((orderableUnit instanceof FactoryQueueInterface) && ((FactoryQueueInterface) orderableUnit).dy() && (abstractUnitActionA = AIUnitActionUtils.findAvailableAction(aIController, orderableUnit, ActionType.launchAmmo)) != null && aIController.isPathPossibleBetweenPoints(abstractUnitActionA.getPrice(), orderableUnit)) {
+        if ((orderableUnit instanceof FactoryQueueInterface factoryQueueInterface) && (factoryQueueInterface).dy() && (abstractUnitActionA = AIUnitActionUtils.findAvailableAction(aIController, orderableUnit, ActionType.launchAmmo)) != null && aIController.isPathPossibleBetweenPoints(abstractUnitActionA.getPrice(), orderableUnit)) {
             aIController.c("ai nuke building");
             aIController.issueUnitAction(orderableUnit, abstractUnitActionA);
         }

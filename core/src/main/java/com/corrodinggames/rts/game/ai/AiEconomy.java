@@ -177,6 +177,9 @@ public final class AiEconomy {
     private static int costLogs = 0;
     /** RWX：COST 诊断的 tick 分档起点（每 3000 tick 重置 costLogs，覆盖整局）。 */
     private static long rwxCostLogTickBucket = -3000L;
+    /** RWX：建造者时间降权诊断的 tick 分档与每档条数（每 3000 tick 最多 16 条）。 */
+    private static long rwxDecayLogTickBucket = -3000L;
+    private static int rwxDecayLogs = 0;
 
     /** 模组重载后 Resource 对象会被替换，必须清掉按对象身份缓存的快照。 */
     public static void invalidateCache() {
@@ -185,6 +188,24 @@ public final class AiEconomy {
         }
         costLogs = 0;
         rwxCostLogTickBucket = -3000L;
+        rwxDecayLogTickBucket = -3000L;
+        rwxDecayLogs = 0;
+    }
+
+    /** RWX 2026-12-23：建造者时间降权诊断，按 tick 分档限流（RWX_AI_BUILDER_DECAY）。 */
+    private static void rwxLogBuilderDecay(AIController ai, long tick, float weight) {
+        if (tick < rwxDecayLogTickBucket || tick >= rwxDecayLogTickBucket + 3000L) {
+            rwxDecayLogTickBucket = tick;
+            rwxDecayLogs = 0;
+        }
+        if (rwxDecayLogs >= 16) {
+            return;
+        }
+        rwxDecayLogs++;
+        io.github.rwx.probe.RwxFullProbe.out("RWX_AI_BUILDER_DECAY team=" + ai.teamId
+                + " tick=" + tick
+                + " builders=" + ai.rwxBuilderCount(tick)
+                + " weight=" + String.format("%.3f", Float.valueOf(weight)));
     }
 
     private static final class Snapshot {
@@ -624,6 +645,12 @@ public final class AiEconomy {
      */
     public static float rwxPriorityMultiplier(AIController ai, UnitType type, int queue,
                                               BaseUnit builder, long tick) {
+        // RWX 2026-12-23：建造者锁——本方建造者数超过本方全部存活单位数的 1/4 时，
+        // 建造者类型（useAsBuilder）的建造/出兵权重直接降为 0（不参与任何加权/加成）。
+        if (type != null && ai != null && AIController.isBuilderType(type)
+                && ai.rwxIsBuilderLocked(tick)) {
+            return 0.0f;
+        }
         Cost cost = evaluate(ai, type, queue, builder, tick);
         float mult = cost.weight;
         Snapshot s = snapshot(ai, tick);
@@ -778,6 +805,16 @@ public final class AiEconomy {
                 }
             } catch (Throwable ignored) {
             }
+        }
+        // RWX 2026-12-23（用户要求）：**建造者随时间百分比降权**——平时即生效，不只在 1/4 占比锁命中时。
+        // tick 越高降得越狠，到 15000 tick 降到 ×0.25（降 75%），解决「工厂后期只反复产 MCV/建造者」；
+        // 仅当本队建造者数 < 10 时反向提权（×1.5），保证建造者不足时能补上。
+        // 放在 clamp 与时间加权之后、COST 日志之前：不被 2.5 上限夹掉，日志也反映最终权重；
+        // 锁命中时开头已 return 0，不会再乘这里（避免 builders<10 的提权把锁顶开）。
+        if (type != null && ai != null && AIController.isBuilderType(type)) {
+            float timeWeight = ai.rwxBuilderTimeWeight(tick);
+            mult *= timeWeight;
+            rwxLogBuilderDecay(ai, tick, timeWeight);
         }
         // RWX：原限流 costLogs<40 是全局一次性——开局 40 条打完就再也没有 COST/NEED 输出，
         // 后期（tick 数千之后）的资源/权重完全看不到（实测 15:53 那局 tick>=5000 时 0 条）。

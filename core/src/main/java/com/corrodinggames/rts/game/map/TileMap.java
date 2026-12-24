@@ -853,7 +853,7 @@ public final class TileMap {
         Element elementCreateElement = document.createElement("objectgroup");
         elementCreateElement.setAttribute("name", "UnitObjects");
         for (BaseUnit baseUnit : BaseUnit.getGlobalUnitList()) {
-            if ((baseUnit instanceof BaseUnit) && (!(baseUnit instanceof Tree) || !((Tree) baseUnit).isActive)) {
+            if ((baseUnit instanceof BaseUnit) && (!(baseUnit instanceof Tree tree) || !(tree).isActive)) {
                 if (!baseUnit.isDead && !baseUnit.u()) {
                     AttachmentSlotDefinition attachmentSlotDefinitionDn = baseUnit.dn();
                     if (baseUnit.parentEntity != null && attachmentSlotDefinitionDn != null) {
@@ -1689,8 +1689,7 @@ public final class TileMap {
                         z = true;
                         for (int i2 = 0; i2 < size; i2++) {
                             GameObject gameObject = gameObjectArrA[i2];
-                            if (gameObject instanceof OrderableUnit) {
-                                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+                            if (gameObject instanceof OrderableUnit orderableUnit) {
                                 if (orderableUnit.bI()) {
                                     orderableUnit.g(playerTeamK);
                                 }
@@ -1722,8 +1721,7 @@ public final class TileMap {
                 }
                 for (int i5 = 0; i5 < size; i5++) {
                     GameObject gameObject2 = gameObjectArrA[i5];
-                    if (gameObject2 instanceof OrderableUnit) {
-                        OrderableUnit orderableUnit2 = (OrderableUnit) gameObject2;
+                    if (gameObject2 instanceof OrderableUnit orderableUnit2) {
                         if (!orderableUnit2.isDead) {
                             orderableUnit2.c(false);
                         }
@@ -1732,8 +1730,7 @@ public final class TileMap {
                 if (z) {
                     for (int i6 = 0; i6 < size; i6++) {
                         GameObject gameObject3 = gameObjectArrA[i6];
-                        if (gameObject3 instanceof OrderableUnit) {
-                            OrderableUnit orderableUnit3 = (OrderableUnit) gameObject3;
+                        if (gameObject3 instanceof OrderableUnit orderableUnit3) {
                             if (orderableUnit3.bI()) {
                                 orderableUnit3.updateFogOfWarPreview();
                             }

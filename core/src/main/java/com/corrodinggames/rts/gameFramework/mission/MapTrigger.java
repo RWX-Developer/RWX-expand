@@ -243,7 +243,7 @@ public class MapTrigger {
         if (playerTeamA != null && baseUnit.team != playerTeamA) {
             return false;
         }
-        if (c("onlyIfEmpty") && baseUnit.canTransportUnits() && (baseUnit instanceof TransportUnitInterface) && ((TransportUnitInterface) baseUnit).getTransportedUnitCount() > 0) {
+        if (c("onlyIfEmpty") && baseUnit.canTransportUnits() && (baseUnit instanceof TransportUnitInterface transportUnitInterface) && (transportUnitInterface).getTransportedUnitCount() > 0) {
             return false;
         }
         return true;

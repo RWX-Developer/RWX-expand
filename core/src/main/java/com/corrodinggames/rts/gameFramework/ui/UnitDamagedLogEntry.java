@@ -17,7 +17,7 @@ class UnitDamagedLogEntry extends WarLogEntry {
     @Override // com.corrodinggames.rts.gameFramework.ui.WarLogEntry
     /* JADX INFO: renamed from: a */
     public boolean canMergeWith(WarLogEntry warLogEntry) {
-        return super.canMergeWith(warLogEntry) && (warLogEntry instanceof UnitDamagedLogEntry) && ((UnitDamagedLogEntry) warLogEntry).isBaseDamaged == this.isBaseDamaged;
+        return super.canMergeWith(warLogEntry) && (warLogEntry instanceof UnitDamagedLogEntry unitDamagedLogEntry) && (unitDamagedLogEntry).isBaseDamaged == this.isBaseDamaged;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.ui.WarLogEntry

@@ -804,10 +804,10 @@ public class VariableScope {
 
     public void rebaseTransferPositions(float dx, float dy, Set<BaseUnit> translated) {
         for (VariableData value : this.variableData) {
-            if (value instanceof VariableDataUnit) {
-                rebaseTransferPlaceholder(((VariableDataUnit) value).unit, dx, dy, translated);
-            } else if (value instanceof VariableDataUnitArray) {
-                VariableDataUnitArray array = (VariableDataUnitArray) value;
+            if (value instanceof VariableDataUnit variableDataUnit) {
+                rebaseTransferPlaceholder((variableDataUnit).unit, dx, dy, translated);
+            } else if (value instanceof VariableDataUnitArray variableDataUnitArray2) {
+                VariableDataUnitArray array = variableDataUnitArray2;
                 for (int i = 0; i < array.size; i++) {
                     rebaseTransferPlaceholder(array.dataArray[i], dx, dy, translated);
                 }
@@ -836,41 +836,37 @@ public class VariableScope {
         }
         LogicBoolean.ReturnType returnType = variableData.getReturnType();
         gameOutputStream.writeEnumOrdinal(returnType);
-        if (variableData instanceof VariableDataUnit) {
-            writeOutUnitOrPlaceholder(gameOutputStream, ((VariableDataUnit) variableData).unit);
+        if (variableData instanceof VariableDataUnit variableDataUnit1) {
+            writeOutUnitOrPlaceholder(gameOutputStream, (variableDataUnit1).unit);
             return;
         }
-        if (variableData instanceof VariableDataBoolean) {
-            gameOutputStream.writeBoolean(((VariableDataBoolean) variableData).bool);
+        if (variableData instanceof VariableDataBoolean variableDataBoolean) {
+            gameOutputStream.writeBoolean((variableDataBoolean).bool);
             return;
         }
-        if (variableData instanceof VariableDataString) {
-            gameOutputStream.writeStringNullable(((VariableDataString) variableData).text);
+        if (variableData instanceof VariableDataString variableDataString) {
+            gameOutputStream.writeStringNullable((variableDataString).text);
             return;
         }
-        if (variableData instanceof VariableDataNumber) {
-            gameOutputStream.writeDouble(((VariableDataNumber) variableData).number);
+        if (variableData instanceof VariableDataNumber variableDataNumber) {
+            gameOutputStream.writeDouble((variableDataNumber).number);
             return;
         }
-        if (variableData instanceof VariableDataArray) {
-            VariableDataArray variableDataArray = (VariableDataArray) variableData;
+        if (variableData instanceof VariableDataArray variableDataArray) {
             gameOutputStream.writeInt(variableDataArray.size);
-            if (variableDataArray instanceof VariableDataBoolArray) {
-                VariableDataBoolArray variableDataBoolArray = (VariableDataBoolArray) variableDataArray;
+            if (variableDataArray instanceof VariableDataBoolArray variableDataBoolArray) {
                 for (int i = 0; i < variableDataBoolArray.size; i++) {
                     gameOutputStream.writeBoolean(variableDataBoolArray.dataArray[i]);
                 }
                 return;
             }
-            if (variableDataArray instanceof VariableDataNumberArray) {
-                VariableDataNumberArray variableDataNumberArray = (VariableDataNumberArray) variableDataArray;
+            if (variableDataArray instanceof VariableDataNumberArray variableDataNumberArray) {
                 for (int i2 = 0; i2 < variableDataNumberArray.size; i2++) {
                     gameOutputStream.writeFloat(variableDataNumberArray.dataArray[i2]);
                 }
                 return;
             }
-            if (variableDataArray instanceof VariableDataUnitArray) {
-                VariableDataUnitArray variableDataUnitArray = (VariableDataUnitArray) variableDataArray;
+            if (variableDataArray instanceof VariableDataUnitArray variableDataUnitArray) {
                 for (int i3 = 0; i3 < variableDataUnitArray.size; i3++) {
                     writeOutUnitOrPlaceholder(gameOutputStream, variableDataUnitArray.dataArray[i3]);
                 }

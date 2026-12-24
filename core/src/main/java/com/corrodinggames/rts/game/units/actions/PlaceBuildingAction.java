@@ -185,7 +185,7 @@ public class PlaceBuildingAction extends AbstractUnitAction {
     /* JADX INFO: renamed from: p */
     public float getProgress(BaseUnit baseUnit) {
         BaseUnit currentRepairOrReclaimTarget;
-        if ((baseUnit instanceof OrderableUnit) && (currentRepairOrReclaimTarget = ((OrderableUnit) baseUnit).getCurrentRepairOrReclaimTarget()) != null && currentRepairOrReclaimTarget.buildProgress < 1.0f && currentRepairOrReclaimTarget.r() == getUnitType()) {
+        if ((baseUnit instanceof OrderableUnit orderableUnit) && (currentRepairOrReclaimTarget = (orderableUnit).getCurrentRepairOrReclaimTarget()) != null && currentRepairOrReclaimTarget.buildProgress < 1.0f && currentRepairOrReclaimTarget.r() == getUnitType()) {
             return currentRepairOrReclaimTarget.buildProgress;
         }
         return -1.0f;

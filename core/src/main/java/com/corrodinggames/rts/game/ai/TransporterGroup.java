@@ -383,8 +383,7 @@ public class TransporterGroup extends AIUnitGroupBase {
     public BaseZone findBaseZone(boolean z) {
         BaseZone baseZone = null;
         for (AIStrategyNode aIStrategyNode : this.aiController.activeStrategies) {
-            if (aIStrategyNode instanceof BaseZone) {
-                BaseZone baseZone2 = (BaseZone) aIStrategyNode;
+            if (aIStrategyNode instanceof BaseZone baseZone2) {
                 if (!baseZone2.isUnderAttack || !z) {
                     if (baseZone2.stage == BaseZoneStage.Active) {
                         baseZone = baseZone2;

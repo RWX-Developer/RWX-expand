@@ -230,8 +230,8 @@ public class GameInputStream {
             if (unitTypeC != null) {
                 if (strictUnitTypes() && unitTypeC != customUnitConfigFindConfigByName)
                     throw new IOException("Custom unit replacement is incompatible with transfer");
-                if (unitTypeC instanceof CustomUnitConfig) {
-                    customUnitConfigFindConfigByName = (CustomUnitConfig) unitTypeC;
+                if (unitTypeC instanceof CustomUnitConfig customUnitConfig) {
+                    customUnitConfigFindConfigByName = customUnitConfig;
                 } else {
                     GameEngine.logColored("replacement not a custom unit:" + unitTypeC.getUnitTypeDescriptionShort());
                 }

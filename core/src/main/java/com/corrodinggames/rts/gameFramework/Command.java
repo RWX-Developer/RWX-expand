@@ -1778,8 +1778,7 @@ public class Command {
                         ((OrderableUnit) baseUnitA).a(buildQueueSize);
                     }
                     baseUnitA.onUnitSpawned();
-                    if (baseUnitA instanceof OrderableUnit) {
-                        OrderableUnit orderableUnit = (OrderableUnit) baseUnitA;
+                    if (baseUnitA instanceof OrderableUnit orderableUnit) {
                         orderableUnit.br();
                         if (baseUnitA.bI()) {
                             gameEngine.pathfindingEngine.a(orderableUnit);
@@ -2014,8 +2013,8 @@ public class Command {
         }
         if (this.rallyPoint != null) {
             for (Object obj : this.selectedUnits) {
-                if (obj instanceof FactoryQueueInterface) {
-                    ((FactoryQueueInterface) obj).a(this.rallyPoint);
+                if (obj instanceof FactoryQueueInterface factoryQueueInterface) {
+                    (factoryQueueInterface).a(this.rallyPoint);
                 }
             }
         }

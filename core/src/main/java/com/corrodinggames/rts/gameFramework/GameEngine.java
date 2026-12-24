@@ -655,25 +655,19 @@ public abstract class GameEngine {
     final ImmediateHandler uiDispatchHandler = new ImmediateHandler();
 
     /* JADX INFO: renamed from: a */
-    private Runnable showToastRunnable = new Runnable() { // from class: com.corrodinggames.rts.gameFramework.l.1
-        @Override // java.lang.Runnable
-        public void run() {
-            String str = GameEngine.this.toastMessage;
-            if (str == null) {
-                GameEngine.logColored("Cannot show message, no message");
-            } else {
-                GameEngine.log("Message: " + str);
-            }
+    private Runnable showToastRunnable = () -> {
+        String str = GameEngine.this.toastMessage;
+        if (str == null) {
+            GameEngine.logColored("Cannot show message, no message");
+        } else {
+            GameEngine.log("Message: " + str);
         }
     };
 
     /* JADX INFO: renamed from: b */
-    private Runnable showMessageBoxRunnable = new Runnable() { // from class: com.corrodinggames.rts.gameFramework.l.2
-        @Override // java.lang.Runnable
-        public void run() {
-            GameEngine.log("MessageBox: " + GameEngine.this.dialogTitle + " - " + GameEngine.this.dialogMessage);
-            GameEngine.this.isShowingDialog = false;
-        }
+    private Runnable showMessageBoxRunnable = () -> {
+        GameEngine.log("MessageBox: " + GameEngine.this.dialogTitle + " - " + GameEngine.this.dialogMessage);
+        GameEngine.this.isShowingDialog = false;
     };
 
     /* JADX INFO: renamed from: dH */
@@ -1121,12 +1115,9 @@ public abstract class GameEngine {
     }
 
     /* JADX INFO: renamed from: U */
+    /* RWX 2026-12-24：实现已抽至 io.github.rwx.engine.EngineTextTools，此处保留委托转发。 */
     public static String getStackTrace() {
-        String str = VariableScope.nullOrMissingString;
-        for (StackTraceElement stackTraceElement : new Throwable().getStackTrace()) {
-            str = str + stackTraceElement.toString() + "\n";
-        }
-        return str;
+        return io.github.rwx.engine.EngineTextTools.getStackTrace();
     }
 
     /* JADX INFO: renamed from: g */
@@ -1137,16 +1128,12 @@ public abstract class GameEngine {
 
     /* JADX INFO: renamed from: V */
     public static long getCurrentTimeMillis() {
-        return System.currentTimeMillis();
+        return io.github.rwx.engine.EngineTextTools.getCurrentTimeMillis();
     }
 
     /* JADX INFO: renamed from: a */
     public static final boolean hasTimeElapsed(long j, long j2) {
-        long currentTimeMillis = getCurrentTimeMillis();
-        if (j + j2 < currentTimeMillis || currentTimeMillis < j - 1000) {
-            return true;
-        }
-        return false;
+        return io.github.rwx.engine.EngineTextTools.hasTimeElapsed(j, j2);
     }
 
     /* JADX INFO: renamed from: W */
@@ -1530,17 +1517,7 @@ public abstract class GameEngine {
 
     /* JADX INFO: renamed from: j */
     public static String getModifierString(int i) {
-        String str = VariableScope.nullOrMissingString;
-        if ((i & 2) != 0) {
-            str = str + "shift+";
-        }
-        if ((i & 1) != 0) {
-            str = str + "ctrl+";
-        }
-        if ((i & 4) != 0) {
-            str = str + "alt+";
-        }
-        return str;
+        return io.github.rwx.engine.EngineTextTools.getModifierString(i);
     }
 
     /* JADX INFO: renamed from: ah */
@@ -1595,16 +1572,15 @@ public abstract class GameEngine {
         while (true) {
             QueuedInputEvent inputEvent = (QueuedInputEvent) this.pendingInputEvents.poll();
             if (inputEvent != null) {
-                if (inputEvent instanceof QueuedKeyStateEvent) {
-                    QueuedKeyStateEvent keyStateEvent = (QueuedKeyStateEvent) inputEvent;
+                if (inputEvent instanceof QueuedKeyStateEvent keyStateEvent) {
                     if (keyStateEvent.keyCode >= this.keyDownStates.length || keyStateEvent.keyCode < 0) {
                         log("updateKeyState", "keyCode (" + keyStateEvent.keyCode + ") is out of range");
                     } else {
                         this.keyDownStates[keyStateEvent.keyCode] = !keyStateEvent.isPressed;
                         this.keyPressPendingStates[keyStateEvent.keyCode] = !keyStateEvent.isPressed;
                     }
-                } else if (inputEvent instanceof QueuedMouseWheelEvent) {
-                    this.accumulatedMouseWheelDelta += ((QueuedMouseWheelEvent) inputEvent).delta;
+                } else if (inputEvent instanceof QueuedMouseWheelEvent queuedMouseWheelEvent) {
+                    this.accumulatedMouseWheelDelta += (queuedMouseWheelEvent).delta;
                 }
             } else {
                 return;
@@ -1614,23 +1590,12 @@ public abstract class GameEngine {
 
     /* JADX INFO: renamed from: j */
     public static String getParentDirectory(String str) {
-        int iLastIndexOf = str.lastIndexOf("/");
-        if (iLastIndexOf == -1) {
-            iLastIndexOf = str.length();
-        }
-        return str.substring(0, iLastIndexOf);
+        return io.github.rwx.engine.EngineTextTools.getParentDirectory(str);
     }
 
     /* JADX INFO: renamed from: k */
     public static String getFilename(String str) {
-        int i;
-        int iLastIndexOf = str.lastIndexOf("/");
-        if (iLastIndexOf == -1) {
-            i = 0;
-        } else {
-            i = iLastIndexOf + 1;
-        }
-        return str.substring(i);
+        return io.github.rwx.engine.EngineTextTools.getFilename(str);
     }
 
     /* JADX INFO: renamed from: L */
@@ -1720,46 +1685,12 @@ public abstract class GameEngine {
 
     /* JADX INFO: renamed from: a */
     public static String getStackTrace(Throwable th) {
-        StringWriter stringWriter = new StringWriter();
-        PrintWriter printWriter = new PrintWriter(stringWriter);
-        th.printStackTrace(printWriter);
-        String string = stringWriter.toString();
-        printWriter.close();
-        return string;
+        return io.github.rwx.engine.EngineTextTools.getStackTrace(th);
     }
 
     /* JADX INFO: renamed from: b */
     public static String getSimpleExceptionMessage(Throwable th) {
-        String strReplace;
-        Throwable th2;
-        String message = th.getMessage();
-        if (message == null) {
-            strReplace = th.getClass().getName();
-        } else {
-            strReplace = message.replace("java.lang.RuntimeException: ", VariableScope.nullOrMissingString).replace("java.lang.RuntimeException: ", VariableScope.nullOrMissingString);
-        }
-        Throwable th3 = th;
-        while (true) {
-            th2 = th3;
-            if (th2 == null) {
-                break;
-            }
-            Throwable cause = th2.getCause();
-            if (cause == null || cause == th || cause == th2) {
-                break;
-            }
-            th3 = cause;
-        }
-        if (th2 != null && th2 != th) {
-            String message2 = th2.getMessage();
-            if (message2 == null) {
-                message2 = th2.getClass().getName();
-            }
-            if (!message2.equals(strReplace)) {
-                strReplace = strReplace + " caused by (" + message2 + ")";
-            }
-        }
-        return strReplace;
+        return io.github.rwx.engine.EngineTextTools.getSimpleExceptionMessage(th);
     }
 
     /* JADX INFO: renamed from: ao */
@@ -1940,10 +1871,7 @@ public abstract class GameEngine {
 
     /* JADX INFO: renamed from: aC */
     public static void printMemoryInfo() {
-        System.out.println("Free memory (bytes): " + Runtime.getRuntime().freeMemory());
-        long jMaxMemory = Runtime.getRuntime().maxMemory();
-        System.out.println("Maximum memory (bytes): " + (jMaxMemory == Long.MAX_VALUE ? "no limit" : Long.valueOf(jMaxMemory)));
-        System.out.println("Total memory (bytes): " + Runtime.getRuntime().totalMemory());
+        io.github.rwx.engine.EngineTextTools.printMemoryInfo();
     }
 
     /* JADX INFO: renamed from: f */

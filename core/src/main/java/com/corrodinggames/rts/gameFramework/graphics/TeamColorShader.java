@@ -35,8 +35,7 @@ public class TeamColorShader extends ShaderProgram {
     @Override
     public boolean a(Paint paint, Texture texture) {
         boolean z = false;
-        if (texture instanceof TeamColorTexture) {
-            TeamColorTexture teamColorTexture = (TeamColorTexture) texture;
+        if (texture instanceof TeamColorTexture teamColorTexture) {
             if (teamColorTexture.getTeamColor() != this.lastAppliedColor) {
                 a("teamColor", teamColorTexture.getTeamColor());
                 z = true;

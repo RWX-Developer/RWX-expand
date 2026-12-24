@@ -474,8 +474,8 @@ public class Projectile extends PositionedObject {
             }
         }
         // 清掉可能持有本对象引用的引擎缓存，避免复用时被旧持有者误认为「还活着」
-        if (this.sourceUnit instanceof com.corrodinggames.rts.game.units.custom.CustomUnit) {
-            ((com.corrodinggames.rts.game.units.custom.CustomUnit) this.sourceUnit).rwxClearCachedProjectile(this);
+        if (this.sourceUnit instanceof com.corrodinggames.rts.game.units.custom.CustomUnit customUnit2) {
+            (customUnit2).rwxClearCachedProjectile(this);
         }
         com.corrodinggames.rts.game.units.custom.hooks.ProjectileInterceptorHook.rwxClearLocks(this);
         this.rwxPooled = true;
@@ -1362,12 +1362,11 @@ public class Projectile extends PositionedObject {
                             baseUnit3.velocityX = 0.0f;
                             baseUnit3.worldX = 0.0f;
                             baseUnit3.worldY = 0.0f;
-                            if (baseUnit3 instanceof OrderableUnit) {
-                                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit3;
+                            if (baseUnit3 instanceof OrderableUnit orderableUnit2) {
                                 orderableUnit2.clearAllWaypoints();
                                 orderableUnit2.j(baseUnit3.rotationSpeed);
-                                if (baseUnit3 instanceof CustomUnit) {
-                                    ((CustomUnit) baseUnit3).dF();
+                                if (baseUnit3 instanceof CustomUnit customUnit1) {
+                                    (customUnit1).dF();
                                 }
                             }
                             customUnit.unloadTransportedUnit(baseUnit3);
@@ -2067,8 +2066,8 @@ public class Projectile extends PositionedObject {
         float f5 = -1.0f;
         OrderableUnit orderableUnit = null;
         BaseUnit commandOrAttackTarget = null;
-        if (this.sourceUnit instanceof OrderableUnit) {
-            orderableUnit = (OrderableUnit) this.sourceUnit;
+        if (this.sourceUnit instanceof OrderableUnit orderableUnit3) {
+            orderableUnit = orderableUnit3;
             commandOrAttackTarget = orderableUnit.getCommandOrAttackTarget();
         }
         for (BaseUnit baseUnit : gameEngine.unitSpatialIndex.a(fFastCos, fFastSin, f2)) {

@@ -2009,8 +2009,8 @@ public enum UnitTypeEnum implements UnitType {
         BaseUnit baseUnitCanAttack = BaseUnit.getPrototypeForUnitType(unitType);
         boolean zBI = baseUnitCanAttack.bI();
         baseUnitCanAttack.setUnitTeam(playerTeam);
-        if (baseUnitCanAttack instanceof OrderableUnit) {
-            ((OrderableUnit) baseUnitCanAttack).a(i);
+        if (baseUnitCanAttack instanceof OrderableUnit orderableUnit) {
+            (orderableUnit).a(i);
         }
         baseUnitCanAttack.posZ = f4;
         if (baseUnitCanAttack.getMovementType() == UnitMovementType.HOVER || baseUnitCanAttack.getMovementType() == UnitMovementType.OVER_CLIFF || baseUnitCanAttack.getMovementType() == UnitMovementType.OVER_CLIFF_WATER) {
@@ -2021,8 +2021,8 @@ public enum UnitTypeEnum implements UnitType {
         }
         if (!zBI) {
             baseUnitCanAttack.rotationSpeed = f3;
-            if (baseUnitCanAttack instanceof OrderableUnit) {
-                ((OrderableUnit) baseUnitCanAttack).j(f3);
+            if (baseUnitCanAttack instanceof OrderableUnit orderableUnit1) {
+                (orderableUnit1).j(f3);
             }
         } else {
             baseUnitCanAttack.rotationSpeed = -90.0f;
@@ -2053,8 +2053,7 @@ public enum UnitTypeEnum implements UnitType {
             baseUnitCanAttack.posY = gameEngine.viewpointYSnapped + f2;
         }
         float f7 = baseUnitCanAttack.radius * 2.0f * 0.8f;
-        if (baseUnitCanAttack instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnitCanAttack;
+        if (baseUnitCanAttack instanceof OrderableUnit orderableUnit) {
             if (orderableUnit.baseTexture != null) {
                 float fCD = orderableUnit.et * orderableUnit.getRenderScale();
                 if (fCD > f7) {
@@ -2111,8 +2110,7 @@ public enum UnitTypeEnum implements UnitType {
         } else {
             baseUnitCanAttack.rotationSpeed = -90.0f;
         }
-        if (baseUnitCanAttack instanceof OrderableUnit) {
-            OrderableUnit orderableUnit2 = (OrderableUnit) baseUnitCanAttack;
+        if (baseUnitCanAttack instanceof OrderableUnit orderableUnit2) {
             orderableUnit2.j(0.0f);
             orderableUnit2.a(1);
         }
@@ -2218,7 +2216,7 @@ public enum UnitTypeEnum implements UnitType {
         String[] strArr = {"carrier", "experimentalGunship", "experimentalGunshipLanded", "mech_gun", "ladybug", "spiderBot", "wall_v", "crystalResource", "test_tank", "missing", "fogRevealer", "supplyDepot", "tankDestroyer", "megaTank", "crystal_mid", "mechFlyingLanded"};
         for (UnitType unitType : ae) {
             BaseUnit baseUnitFindTurretPosition = BaseUnit.findTurretPosition(unitType);
-            if ((baseUnitFindTurretPosition instanceof OrderableUnit) && !unitType.getUnitTypeDescriptionShort().startsWith("bug") && CustomUnitConfig.c(unitType) == null && (!(unitType instanceof CustomUnitConfig) || ((CustomUnitConfig) unitType).showInEditor)) {
+            if ((baseUnitFindTurretPosition instanceof OrderableUnit) && !unitType.getUnitTypeDescriptionShort().startsWith("bug") && CustomUnitConfig.c(unitType) == null && (!(unitType instanceof CustomUnitConfig customUnitConfig) || (customUnitConfig).showInEditor)) {
                 boolean z = false;
                 for (String str : strArr) {
                     if (str.equals(unitType.getUnitTypeDescriptionShort())) {
@@ -2266,7 +2264,7 @@ public enum UnitTypeEnum implements UnitType {
         arrayList.sort(Comparator.comparing(UnitType::u));
         for (UnitType unitType : arrayList) {
             BaseUnit baseUnitFindTurretPosition = BaseUnit.findTurretPosition(unitType);
-            if ((baseUnitFindTurretPosition instanceof OrderableUnit) && !unitType.getUnitTypeDescriptionShort().startsWith("bug") && CustomUnitConfig.c(unitType) == null && (!(unitType instanceof CustomUnitConfig) || ((CustomUnitConfig) unitType).showInEditor)) {
+            if ((baseUnitFindTurretPosition instanceof OrderableUnit) && !unitType.getUnitTypeDescriptionShort().startsWith("bug") && CustomUnitConfig.c(unitType) == null && (!(unitType instanceof CustomUnitConfig customUnitConfig) || (customUnitConfig).showInEditor)) {
                 if (unitType != editorOrBuilder) {
                     OrderableUnit orderableUnit = (OrderableUnit) baseUnitFindTurretPosition;
                     boolean z = false;
@@ -2355,13 +2353,13 @@ public enum UnitTypeEnum implements UnitType {
         baseUnitFindTurretPosition.posY = f2;
         if (!baseUnitFindTurretPosition.bI()) {
             baseUnitFindTurretPosition.rotationSpeed = f3;
-            if (baseUnitFindTurretPosition instanceof OrderableUnit) {
-                ((OrderableUnit) baseUnitFindTurretPosition).j(f3);
+            if (baseUnitFindTurretPosition instanceof OrderableUnit orderableUnit1) {
+                (orderableUnit1).j(f3);
             }
         }
         boolean zCanPlaceAtCurrentPosition = true;
-        if (baseUnitFindTurretPosition instanceof OrderableUnit) {
-            zCanPlaceAtCurrentPosition = ((OrderableUnit) baseUnitFindTurretPosition).canPlaceAtCurrentPosition(playerTeam);
+        if (baseUnitFindTurretPosition instanceof OrderableUnit orderableUnit3) {
+            zCanPlaceAtCurrentPosition = (orderableUnit3).canPlaceAtCurrentPosition(playerTeam);
         }
         baseUnitFindTurretPosition.posZ = 0.0f;
         baseUnitFindTurretPosition.rotationSpeed = 0.0f;

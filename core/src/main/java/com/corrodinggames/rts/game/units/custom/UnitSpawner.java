@@ -351,6 +351,16 @@ public class UnitSpawner {
                 } else {
                     UnitType var32 = var15.unitType.c();
                     if (var32 != null) {
+                        // RWX 2026-12-23：建造者锁——AI 队伍锁定时，任何 spawner（模组 hiddenAction_AI生产 的
+                        // spawnUnits、兵营抽卡弹 spawnUnit、技能刷兵等，均不经过工厂队列/建造路径）都不再刷出建造者单位。
+                        if (var16 instanceof com.corrodinggames.rts.game.ai.AIController aIController) {
+                            com.corrodinggames.rts.game.ai.AIController rwxAi =
+                                    aIController;
+                            if (com.corrodinggames.rts.game.ai.AIController.isBuilderType(var32)
+                                    && rwxAi.rwxIsBuilderLocked(var11 == null ? 0L : var11.currentTick)) {
+                                continue;
+                            }
+                        }
                         for (int var23 = 0; var23 < var15.spawnCount; var23++) {
                             var13++;
                             PlayerTeam var24 = var16;
@@ -396,8 +406,8 @@ public class UnitSpawner {
                                 }
 
                                 var35.posZ = var35.posZ + var15.offsetHeight;
-                                if (var15.techLevel != -1 && var35 instanceof OrderableUnit) {
-                                    ((OrderableUnit) var35).a(var15.techLevel);
+                                if (var15.techLevel != -1 && var35 instanceof OrderableUnit orderableUnit2) {
+                                    (orderableUnit2).a(var15.techLevel);
                                 }
 
                                 float var26 = var15.offsetDir;
@@ -406,8 +416,8 @@ public class UnitSpawner {
                                 }
 
                                 if (var26 != 0.0F) {
-                                    if (var35 instanceof OrderableUnit) {
-                                        ((OrderableUnit) var35).addRotation(var26);
+                                    if (var35 instanceof OrderableUnit orderableUnit) {
+                                        (orderableUnit).addRotation(var26);
                                     } else {
                                         var35.rotationSpeed += var26;
                                     }
@@ -444,8 +454,8 @@ public class UnitSpawner {
                                         var15.addResources.h(var35);
                                     }
 
-                                    if (var15.transportedUnitsToTransfer > 0 && var17 != null && var17 instanceof CustomUnit) {
-                                        CustomUnit var27 = (CustomUnit) var17;
+                                    if (var15.transportedUnitsToTransfer > 0 && var17 != null && var17 instanceof CustomUnit customUnit) {
+                                        CustomUnit var27 = customUnit;
                                         int var28 = var15.transportedUnitsToTransfer;
                                         if (var27.transportedUnits != null) {
                                             for (; var28 > 0; var28--) {
@@ -469,8 +479,7 @@ public class UnitSpawner {
                                                 var37.posX = var35.posX;
                                                 var37.posY = var35.posY;
                                                 var37.rotationSpeed = var35.rotationSpeed;
-                                                if (var37 instanceof OrderableUnit) {
-                                                    OrderableUnit var38 = (OrderableUnit) var37;
+                                                if (var37 instanceof OrderableUnit var38) {
                                                     var38.clearAllWaypoints();
                                                 }
 
@@ -483,8 +492,8 @@ public class UnitSpawner {
                                     }
 
                                     PlayerTeam.c(var35);
-                                    if (var35.bI() && var35 instanceof OrderableUnit) {
-                                        var11.pathfindingEngine.a((OrderableUnit) var35);
+                                    if (var35.bI() && var35 instanceof OrderableUnit orderableUnit3) {
+                                        var11.pathfindingEngine.a(orderableUnit3);
                                     }
 
                                     if (boolean6 && !var35.u()) {

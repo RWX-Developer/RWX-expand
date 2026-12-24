@@ -122,8 +122,7 @@ abstract class UnitSelectionFilter {
         OrderableUnit orderableUnit = null;
         float f2 = -1.0f;
         for (BaseUnit baseUnit : BaseUnit.bE) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit2 = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit2) {
                 if (gameEngine.gameUI.canControlUnit(orderableUnit2) && filter.matches(orderableUnit2) && !arrayList.contains(orderableUnit2)) {
                     float fDistanceSq = Utility.distanceSq(gameEngine.viewpointX + gameEngine.halfVisibleWorldWidth, gameEngine.viewpointY + gameEngine.halfVisibleWorldHeight, orderableUnit2.posX, orderableUnit2.posY);
                     if (orderableUnit == null || fDistanceSq < f2) {

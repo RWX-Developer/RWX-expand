@@ -78,8 +78,7 @@ public final class TeamUnitStats {
             this.k.a(unitPriceDq, 0.0d, Double.MAX_VALUE);
             this.l.a(unitPriceDq, -1.7976931348623157E308d, 0.0d);
         }
-        if (baseUnit instanceof FactoryQueueInterface) {
-            FactoryQueueInterface factoryQueueInterface = (FactoryQueueInterface) baseUnit;
+        if (baseUnit instanceof FactoryQueueInterface factoryQueueInterface) {
             int iF = factoryQueueInterface.f(false);
             this.unitCount += iF;
             this.factoryQueueCount += iF;
@@ -133,8 +132,7 @@ public final class TeamUnitStats {
             this.k.b(unitPriceDq, 0.0d, Double.MAX_VALUE);
             this.l.b(unitPriceDq, -1.7976931348623157E308d, 0.0d);
         }
-        if (baseUnit instanceof FactoryQueueInterface) {
-            FactoryQueueInterface factoryQueueInterface = (FactoryQueueInterface) baseUnit;
+        if (baseUnit instanceof FactoryQueueInterface factoryQueueInterface) {
             int iF = factoryQueueInterface.f(false);
             this.unitCount -= iF;
             this.factoryQueueCount -= iF;

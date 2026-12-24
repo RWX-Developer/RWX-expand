@@ -272,8 +272,7 @@ public class HovercraftUnit extends HoverLandUnit implements TransportUnitInterf
         baseUnit2.rotationSpeed = baseUnit.rotationSpeed + f2;
         baseUnit2.attackTargetUnit = baseUnit;
         baseUnit2.bS = 45.0f;
-        if (baseUnit2 instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnit2;
+        if (baseUnit2 instanceof OrderableUnit orderableUnit) {
             orderableUnit.j(baseUnit2.rotationSpeed);
             orderableUnit.clearAllWaypoints();
             orderableUnit.appendMoveWaypoint(baseUnit2.posX + (Utility.fastCos(baseUnit2.rotationSpeed + (z ? -f : f)) * f3), baseUnit2.posY + (Utility.fastSin(baseUnit2.rotationSpeed + (z ? -f : f)) * f3));

@@ -60,7 +60,7 @@ public class SpecialActionBlockEffect extends AirUnitEffect {
 
     public static int a(BaseUnit baseUnit, ActionId actionId) {
         SpecialActionBlockEffect specialActionBlockEffectB;
-        if (!(baseUnit instanceof OrderableUnit) || ((OrderableUnit) baseUnit).activeStatusEffects == null || (specialActionBlockEffectB = b(baseUnit, actionId)) == null) {
+        if (!(baseUnit instanceof OrderableUnit orderableUnit1) || (orderableUnit1).activeStatusEffects == null || (specialActionBlockEffectB = b(baseUnit, actionId)) == null) {
             return 0;
         }
         return specialActionBlockEffectB.d();
@@ -72,7 +72,7 @@ public class SpecialActionBlockEffect extends AirUnitEffect {
 
     public static SpecialActionBlockEffect b(BaseUnit baseUnit, ActionId actionId) {
         FastArrayList fastArrayList;
-        if (!(baseUnit instanceof OrderableUnit) || (fastArrayList = ((OrderableUnit) baseUnit).activeStatusEffects) == null) {
+        if (!(baseUnit instanceof OrderableUnit orderableUnit1) || (fastArrayList = (orderableUnit1).activeStatusEffects) == null) {
             return null;
         }
         int i = GameEngine.getInstance().gameTimeMillis;
@@ -80,8 +80,7 @@ public class SpecialActionBlockEffect extends AirUnitEffect {
         Object[] objArrA = fastArrayList.a();
         for (int i2 = fastArrayList.size - 1; i2 >= 0; i2--) {
             AirUnitEffect airUnitEffect = (AirUnitEffect) objArrA[i2];
-            if (airUnitEffect instanceof SpecialActionBlockEffect) {
-                SpecialActionBlockEffect specialActionBlockEffect2 = (SpecialActionBlockEffect) airUnitEffect;
+            if (airUnitEffect instanceof SpecialActionBlockEffect specialActionBlockEffect2) {
                 if (specialActionBlockEffect2.a(actionId) && specialActionBlockEffect2.effectId > i) {
                     i = specialActionBlockEffect2.effectId;
                     specialActionBlockEffect = specialActionBlockEffect2;
@@ -113,15 +112,14 @@ public class SpecialActionBlockEffect extends AirUnitEffect {
 
     public static void c(BaseUnit baseUnit, ActionId actionId) {
         FastArrayList fastArrayList;
-        if (!(baseUnit instanceof OrderableUnit) || (fastArrayList = ((OrderableUnit) baseUnit).activeStatusEffects) == null) {
+        if (!(baseUnit instanceof OrderableUnit orderableUnit1) || (fastArrayList = (orderableUnit1).activeStatusEffects) == null) {
             return;
         }
         int i = GameEngine.getInstance().gameTimeMillis;
         Object[] objArrA = fastArrayList.a();
         for (int i2 = fastArrayList.size - 1; i2 >= 0; i2--) {
             AirUnitEffect airUnitEffect = (AirUnitEffect) objArrA[i2];
-            if (airUnitEffect instanceof SpecialActionBlockEffect) {
-                SpecialActionBlockEffect specialActionBlockEffect = (SpecialActionBlockEffect) airUnitEffect;
+            if (airUnitEffect instanceof SpecialActionBlockEffect specialActionBlockEffect) {
                 if (actionId == ActionId.NONE || specialActionBlockEffect.a(actionId)) {
                     specialActionBlockEffect.effectId = i - 1;
                 }

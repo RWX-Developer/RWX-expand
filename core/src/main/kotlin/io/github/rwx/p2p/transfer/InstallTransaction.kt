@@ -79,7 +79,8 @@ internal class InstallTransaction(
         applied = true
         transferRequire(session.selectTransferArtifacts(existingIds, journal.installed.map { it.name }.toSet()), TransferErrorCode.LOAD_FAILED)
         withContext(NonCancellable) {
-            transferRequire(session.requestReloadTransfer(), TransferErrorCode.LOAD_FAILED)
+            // P2P 联机安装模组会立刻进入新对局，旧对局无需保护，必须马上真正应用模组。
+            transferRequire(session.requestReloadTransfer(protectRunningGame = false), TransferErrorCode.LOAD_FAILED)
         }
         val state = session.captureTransferState() ?: throw TransferException(TransferErrorCode.LOAD_FAILED)
         val present = state.units.map { it.name to it.configHash }.toSet()
@@ -96,7 +97,7 @@ internal class InstallTransaction(
     suspend fun restore() = withContext(NonCancellable) {
         if (applied) {
             transferRequire(session.restoreTransfer(journal.selection), TransferErrorCode.RECOVERY_REQUIRED)
-            transferRequire(session.requestReloadTransfer(), TransferErrorCode.RECOVERY_REQUIRED)
+            transferRequire(session.requestReloadTransfer(protectRunningGame = false), TransferErrorCode.RECOVERY_REQUIRED)
         }
         restoreFiles(storage, journal, cache)
         transferRequire(session.removeTransferEntries(journal.installed.map { it.name }.toSet(), journal.selection),

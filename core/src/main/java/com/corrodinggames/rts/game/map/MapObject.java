@@ -182,8 +182,8 @@ public class MapObject {
                     }
                     UnitType unitTypeC = CustomUnitConfig.c(customUnitConfigFindConfigByName);
                     if (unitTypeC != null) {
-                        if (unitTypeC instanceof CustomUnitConfig) {
-                            customUnitConfigFindConfigByName = (CustomUnitConfig) unitTypeC;
+                        if (unitTypeC instanceof CustomUnitConfig customUnitConfig) {
+                            customUnitConfigFindConfigByName = customUnitConfig;
                         } else {
                             GameEngine.logColored("replacement not a custom unit:" + unitTypeC.getUnitTypeDescriptionShort());
                         }
@@ -296,8 +296,7 @@ public class MapObject {
         String str2 = str + "_";
         FastArrayList<String> fastArrayList = new FastArrayList();
         for (Object obj : this.properties.keySet()) {
-            if (obj instanceof String) {
-                String str3 = (String) obj;
+            if (obj instanceof String str3) {
                 if (str3.startsWith(str2)) {
                     fastArrayList.add(str3);
                 }

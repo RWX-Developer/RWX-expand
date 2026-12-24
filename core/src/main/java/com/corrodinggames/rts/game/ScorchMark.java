@@ -120,8 +120,7 @@ public class ScorchMark extends GameObject {
         int size = GameObject.fastGameObjectList.size();
         for (int i5 = 0; i5 < size; i5++) {
             GameObject gameObject = gameObjectArrA[i5];
-            if (gameObject instanceof ScorchMark) {
-                ScorchMark scorchMark = (ScorchMark) gameObject;
+            if (gameObject instanceof ScorchMark scorchMark) {
                 if (Utility.abs(scorchMark.posX - f) < i4 && Utility.abs(scorchMark.posY - f2) < i4 && scorchMark.markType == explosionType) {
                     i2++;
                     if (Utility.abs(scorchMark.posX - f) < 5 && Utility.abs(scorchMark.posY - f2) < 5) {

@@ -154,8 +154,9 @@ internal class ActionRouter(
     }
 
     private fun proceedToBattleRoom(map: MapEntry) {
-        battleRoomController.prepareForMap(map)
-        navigator.navigateTo(AppScreen.BattleRoom)
+        if (battleRoomController.prepareForMap(map)) {
+            navigator.navigateTo(AppScreen.BattleRoom)
+        }
     }
 
     private fun enterSandboxRoom() {

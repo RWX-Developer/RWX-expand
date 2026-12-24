@@ -36,8 +36,8 @@ public class AssetInputStream extends InputStream {
 
     /* JADX INFO: renamed from: b */
     public FileDescriptor getFileDescriptor() throws IOException {
-        if (this.inputStream instanceof FileInputStream) {
-            return ((FileInputStream) this.inputStream).getFD();
+        if (this.inputStream instanceof FileInputStream fileInputStream2) {
+            return (fileInputStream2).getFD();
         }
         throw new RuntimeException("AssetInputStream: unexpected stream for: " + this.path);
     }

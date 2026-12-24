@@ -1169,8 +1169,8 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
         for (int i = 0; i < teamColorArray.length; i++) {
             PlayerTeam playerTeam = teamColorArray[i];
             if (playerTeam != null && str.equals(playerTeam.teamSharedControlType)) {
-                if (playerTeam instanceof GameTeam) {
-                    return (GameTeam) playerTeam;
+                if (playerTeam instanceof GameTeam gameTeam) {
+                    return gameTeam;
                 }
                 GameEngine.logColored("Player:" + i + " with matching clientId is not an instanceof player");
             }
@@ -1186,8 +1186,8 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
         for (int i = 0; i < teamColorArray.length; i++) {
             PlayerTeam playerTeam = teamColorArray[i];
             if (playerTeam != null && str.equals(playerTeam.teamAIHint)) {
-                if (playerTeam instanceof GameTeam) {
-                    return (GameTeam) playerTeam;
+                if (playerTeam instanceof GameTeam gameTeam) {
+                    return gameTeam;
                 }
                 GameEngine.logColored("Player:" + i + " with matching clientId is not an instanceof player");
             }
@@ -1619,7 +1619,7 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
                         if (z6 && !baseUnit2.isDead && baseUnit2.isExcludedFromDefeatCheck()) {
                             UnitType unitTypeR = baseUnit2.r();
                             String str = baseUnit2.getUnitShortName() + " Warning: This unit got ignored in defeated check and now being removed";
-                            if ((unitTypeR instanceof CustomUnitConfig) && ((CustomUnitConfig) unitTypeR).canNotBeDirectlyAttacked) {
+                            if ((unitTypeR instanceof CustomUnitConfig customUnitConfig) && (customUnitConfig).canNotBeDirectlyAttacked) {
                                 str = str + " (Likely due to canNotBeDirectlyAttacked:true)";
                             }
                             NetworkEngine.a((String) null, str);
@@ -1730,6 +1730,23 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
     /** 快照尾部出现空槽而被截断的次数（正常应恒为 0，>0 说明还有别的写入路径）。 */
     public static long RWX_SNAP_CLAMPS = 0;
 
+    // RWX 2026-12-22 加速：快照重建时顺带建「本队 unitType → 存活数量」表，
+    // 让 AIController.applyAIBuilder 统计建筑数量从「扫整份本队快照 O(n)」降到 O(1)。
+    // 与 rwxSnap 同一份数据、同一次重建（rwxEnsureSnapshots 内填充），因此行为严格等价：
+    // 原循环统计的是 team==this 且 unitType==目标 的单位数，快照里 unit 已保证 team==this。
+    // 开关 RWX_AI_TYPECOUNT=0 关闭，回退到原扫描路径，便于 A/B 对照。
+    public static final boolean RWX_AI_TYPECOUNT = !"0".equals(
+            io.github.rwx.probe.RwxFlags.resolve("RWX_AI_TYPECOUNT", "RWX_AI_TYPECOUNT", "rwx.aiTypeCount", "1"));
+    private final java.util.HashMap rwxTypeCount = new java.util.HashMap();
+    // 与快照同批的「工厂队列单位」桶：applyAIBuilder 非建筑分支原本为查 h(unitType)
+    // 扫整份本队快照（500+ 单位），实际队列只在少数工厂上。桶把这条路径降到 O(工厂数)。
+    private final java.util.ArrayList rwxFactories = new java.util.ArrayList();
+    public static long RWX_TYPECOUNT_BUILDS = 0;
+    /** RWX：构建时等价自检开关（-Draw.aiTypeCountVerify=1），默认关。 */
+    public static final boolean RWX_AI_TYPECOUNT_VERIFY =
+            io.github.rwx.probe.RwxFlags.isOn("RWX_AI_TYPECOUNT_VERIFY", "rwx.aiTypeCountVerify");
+    public static int RWX_TC_MISMATCH = 0;
+
     /** 单位增删/换队后调用（逻辑线程） */
     public static void rwxStructureChanged() {
         rwxStructureStamp++;
@@ -1784,6 +1801,16 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
             }
         }
         rwxSnapPublishedN = 0;
+        // RWX 2026-12-22：本轮要发布的队伍先清空类型计数表（与快照同批，只清当前持有者）
+        if (RWX_AI_TYPECOUNT) {
+            for (int t = 0; t < TEAM_ENEMIES; t++) {
+                PlayerTeam owner = rwxTeamOwners[t];
+                if (owner != null) {
+                    owner.rwxTypeCount.clear();
+                    owner.rwxFactories.clear();
+                }
+            }
+        }
         for (int t = 0; t < TEAM_ENEMIES; t++) {
             rwxTeamCursors[t] = 0;
             PlayerTeam owner = rwxTeamOwners[t];
@@ -1815,6 +1842,17 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
             }
             playerTeam3.rwxSnap[rwxTeamCursors[t2]] = baseUnit;
             rwxTeamCursors[t2]++;
+            // RWX 2026-12-22：与快照同批填充类型计数（只看写入快照的单位，口径严格一致）
+            if (RWX_AI_TYPECOUNT) {
+                Integer rwxC = (Integer) playerTeam3.rwxTypeCount.get(baseUnit.unitType);
+                playerTeam3.rwxTypeCount.put(baseUnit.unitType, rwxC == null ? 1 : rwxC.intValue() + 1);
+                if (baseUnit instanceof com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface) {
+                    playerTeam3.rwxFactories.add(baseUnit);
+                }
+            }
+        }
+        if (RWX_AI_TYPECOUNT) {
+            RWX_TYPECOUNT_BUILDS++;
         }
         // pass3：发布 size。写的是 owner（= unit.team），不是 teamColorArray，杜绝错位。
         // 另外把「首个空槽」当真正的结束位置，任何异常路径都不会让读方越过有效数据。
@@ -1841,12 +1879,64 @@ public abstract class PlayerTeam extends Serializable implements Comparable<Play
             }
             owner.rwxSnapSize = n;
         }
+        // RWX 2026-12-22：构建时等价自检（仅 RWX_AI_TYPECOUNT_VERIFY=1，主线程单次构建末尾）。
+        // 逐队重扫快照核对类型计数表，验证「表 == 原扫描」；默认关闭，零开销。
+        if (RWX_AI_TYPECOUNT && RWX_AI_TYPECOUNT_VERIFY) {
+            for (int t = 0; t < TEAM_ENEMIES; t++) {
+                PlayerTeam owner = rwxTeamOwners[t];
+                if (owner == null) {
+                    continue;
+                }
+                java.util.HashMap chk = new java.util.HashMap();
+                for (int k = 0; k < owner.rwxSnapSize; k++) {
+                    BaseUnit u = owner.rwxSnap[k];
+                    if (u == null) {
+                        continue;
+                    }
+                    Integer c = (Integer) chk.get(u.unitType);
+                    chk.put(u.unitType, c == null ? 1 : c.intValue() + 1);
+                }
+                for (Object e : chk.entrySet()) {
+                    java.util.Map.Entry en = (java.util.Map.Entry) e;
+                    Integer tbl = (Integer) owner.rwxTypeCount.get(en.getKey());
+                    if (tbl == null || tbl.intValue() != ((Integer) en.getValue()).intValue()) {
+                        if (RWX_TC_MISMATCH < 20) {
+                            RWX_TC_MISMATCH++;
+                            com.corrodinggames.rts.gameFramework.GameEngine.log("RWX_TC_MISMATCH team=" + t
+                                    + " type=" + ((UnitType) en.getKey()).getUnitTypeDescriptionShort()
+                                    + " table=" + tbl + " scan=" + en.getValue());
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** 取本队快照数组；须与 rwxSnapSize 配对使用 */
     public BaseUnit[] rwxTeamUnits() {
         rwxEnsureSnapshots();
         return this.rwxSnap;
+    }
+
+    /**
+     * RWX 2026-12-22：本队某兵种在快照里的存活数。等价于
+     * {@code for (u in rwxTeamUnits()) if (u.team==this && u.unitType==t) count++}
+     * 但为 O(1)。计数表与快照在同一次 rwxEnsureSnapshots 里构建，调用前先刷新以保证同批。
+     * 关闭 RWX_AI_TYPECOUNT 时返回 -1，调用方回退到原扫描路径。
+     */
+    public int rwxTypeCountOf(UnitType unitType) {
+        if (!RWX_AI_TYPECOUNT) {
+            return -1;
+        }
+        rwxEnsureSnapshots();
+        Integer n = (Integer) this.rwxTypeCount.get(unitType);
+        return n == null ? 0 : n.intValue();
+    }
+
+    /** RWX 2026-12-22：本队工厂队列单位桶（与快照同批）。用于 O(工厂数) 查队列，替代全队扫描。 */
+    public java.util.ArrayList rwxFactoryBucket() {
+        rwxEnsureSnapshots();
+        return this.rwxFactories;
     }
 
     public static void updateAllTeams(float f) {

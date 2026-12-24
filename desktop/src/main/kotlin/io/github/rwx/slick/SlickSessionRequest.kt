@@ -10,6 +10,11 @@ sealed interface SlickSessionRequest {
 
     val loadsLevel: Boolean
         get() = true
+
+    /** 这一局唯一的会话令牌；同地图重开也会不同，避免被当成已经加载的旧对局。 */
+    val sessionToken: Long
+        get() = 0L
+
     data object EnginePreparation : SlickSessionRequest {
         override val loadingPath: String? = null
         override val loadsLevel: Boolean = false
@@ -17,30 +22,35 @@ sealed interface SlickSessionRequest {
 
     data class Map(
         val mapPath: String,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = mapPath
     }
 
     data class SavedGame(
         val saveName: String,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = saveName
     }
 
     data class Replay(
         val replayName: String,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = replayName
     }
 
     data class BattleRoom(
         val config: BattleRoomLaunchConfig,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = config.room.mapPath
     }
 
     data class MapSnapshotRequest(
         val snapshot: MapSnapshot,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = snapshot.mapPath
     }
@@ -48,6 +58,7 @@ sealed interface SlickSessionRequest {
     /** Adopt a battle room the engine has already started (host pressed "Start game"). */
     data class StartedGame(
         val mapPath: String,
+        override val sessionToken: Long = 0L,
     ) : SlickSessionRequest {
         override val loadingPath: String = mapPath
     }

@@ -38,8 +38,7 @@ public class TextRenderLayout {
                 n3 -= textRenderLine.widthPx / 2;
                 final int n4 = (int) (float2 + this.rect.b + lineHeight / 2 + n * lineHeight);
                 if (!(renderElement2 instanceof TextRenderer)) {
-                    if (renderElement2 instanceof TextureRenderer) {
-                        final TextureRenderer textureRenderer = (TextureRenderer) renderElement2;
+                    if (renderElement2 instanceof TextureRenderer textureRenderer) {
                         final Texture a = textureRenderer.texture;
                         instance.renderGraphicsEngine.a(a, (float) n3, n4 - a.q * textureRenderer.scale, TextRenderQueue.sharedStrikeThruPaint, 0.0f, textureRenderer.scale);
                     }

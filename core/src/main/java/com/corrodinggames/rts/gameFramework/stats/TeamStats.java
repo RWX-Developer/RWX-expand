@@ -114,14 +114,11 @@ public class TeamStats {
 
     /* JADX INFO: renamed from: a */
     public static String formatValue(StatType statType, int i) {
-        switch (statType) {
-            case none:
-                return VariableScope.nullOrMissingString + i;
-            case income:
-                return "+" + CreditsResource.D.a(i, true);
-            default:
-                return CreditsResource.D.a(i, true);
-        }
+        return switch (statType) {
+            case none -> VariableScope.nullOrMissingString + i;
+            case income -> "+" + CreditsResource.D.a(i, true);
+            default -> CreditsResource.D.a(i, true);
+        };
     }
 
     /* JADX INFO: renamed from: d */

@@ -102,14 +102,19 @@ internal class ModsController(
 
         val job = launchOnIO("mods-reload") {
             val result = try {
-                modRepository.applyChanges()
                 val handledByBackend = gameSession.requestReloadTransfer()
                 if (handledByBackend) {
-                    waitForLoadingText("Mods reloaded", timeoutMillis = 60_000L)
+                    if (gameSession.hasPendingModReload()) {
+                        // 当前对局受保护：后端只保存了选择，真正的 apply 推迟到下一局开始前。
+                        ModsReloadResult.Deferred
+                    } else {
+                        waitForLoadingText("Mods reloaded", timeoutMillis = 60_000L)
+                        ModsReloadResult.Success
+                    }
                 } else {
                     modRepository.reloadAppliedMods()
+                    ModsReloadResult.Success
                 }
-                ModsReloadResult.Success
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -192,6 +197,11 @@ internal class ModsController(
                 refresh(I18n.mods.reload.done())
             }
 
+            ModsReloadResult.Deferred -> {
+                onModsReloaded()
+                refresh(I18n.mods.reload.deferred())
+            }
+
             ModsReloadResult.Cancelled -> Unit
             is ModsReloadResult.Failed -> {
                 val error = result.error
@@ -204,6 +214,7 @@ internal class ModsController(
 
 private sealed interface ModsReloadResult {
     data object Success : ModsReloadResult
+    data object Deferred : ModsReloadResult
     data object Cancelled : ModsReloadResult
     data class Failed(val error: Throwable) : ModsReloadResult
 }

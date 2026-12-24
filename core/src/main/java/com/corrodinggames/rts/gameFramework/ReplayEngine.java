@@ -337,8 +337,7 @@ public class ReplayEngine {
     public long f() {
         long j = 0;
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit) {
                 j = ((long) (((long) (((long) (j + (orderableUnit.posX * 1000.0f))) + (orderableUnit.posY * 1000.0f))) + (orderableUnit.currentHealth * 1.0f))) + orderableUnit.objectId;
             }
         }

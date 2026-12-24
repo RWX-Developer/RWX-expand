@@ -67,8 +67,7 @@ public class UnitGroupMarker extends Serializable {
     /* JADX INFO: renamed from: c */
     public void addSelectedUnits() {
         for (GameObject gameObject : GameObject.fastGameObjectList) {
-            if (gameObject instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) gameObject;
+            if (gameObject instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.isSelected && !this.units.contains(orderableUnit)) {
                     this.units.add(orderableUnit);
                 }

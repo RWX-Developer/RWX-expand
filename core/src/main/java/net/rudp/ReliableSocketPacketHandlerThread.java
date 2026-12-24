@@ -25,10 +25,10 @@ class ReliableSocketPacketHandlerThread extends Thread {
             try {
                 Segment segmentDequeueIncomingPacketAndLog = this.a.dequeueIncomingPacketAndLog();
                 if (segmentDequeueIncomingPacketAndLog != null) {
-                    if (segmentDequeueIncomingPacketAndLog instanceof SYNSegment) {
-                        this.a.handlePacket((SYNSegment) segmentDequeueIncomingPacketAndLog);
-                    } else if (segmentDequeueIncomingPacketAndLog instanceof EAKSegment) {
-                        this.a.log((EAKSegment) segmentDequeueIncomingPacketAndLog);
+                    if (segmentDequeueIncomingPacketAndLog instanceof SYNSegment sYNSegment) {
+                        this.a.handlePacket(sYNSegment);
+                    } else if (segmentDequeueIncomingPacketAndLog instanceof EAKSegment eAKSegment) {
+                        this.a.log(eAKSegment);
                     } else if (!(segmentDequeueIncomingPacketAndLog instanceof ACKSegment)) {
                         this.a.stopPacketTimers(segmentDequeueIncomingPacketAndLog);
                     }

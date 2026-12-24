@@ -637,8 +637,7 @@ public class GameInterfaceRenderer extends Serializable {
         if ((z && !z3) || z4) {
             if (z2) {
                 for (GameObject gameObject : GameObject.fastGameObjectList) {
-                    if (gameObject instanceof UnitBase) {
-                        UnitBase unitBase = (UnitBase) gameObject;
+                    if (gameObject instanceof UnitBase unitBase) {
                         unitBase.wasSelectedBeforeDrag = unitBase.isSelected;
                     }
                 }
@@ -665,8 +664,7 @@ public class GameInterfaceRenderer extends Serializable {
                 boolean z8 = false;
                 if (this.gameEngine.settingsEngine.smartSelection_v2) {
                     for (GameObject gameObject2 : GameObject.fastGameObjectList) {
-                        if (gameObject2 instanceof OrderableUnit) {
-                            OrderableUnit orderableUnit = (OrderableUnit) gameObject2;
+                        if (gameObject2 instanceof OrderableUnit orderableUnit) {
                             if (drawUnitCountBadge(orderableUnit) && (!zDrawRectWithBorder || !orderableUnit.wasSelectedBeforeDrag)) {
                                 if (!orderableUnit.bI()) {
                                     z6 = false;
@@ -682,8 +680,7 @@ public class GameInterfaceRenderer extends Serializable {
                     z6 = true;
                 }
                 for (GameObject gameObject3 : GameObject.fastGameObjectList) {
-                    if (gameObject3 instanceof UnitBase) {
-                        UnitBase unitBase2 = (UnitBase) gameObject3;
+                    if (gameObject3 instanceof UnitBase unitBase2) {
                         boolean z9 = false;
                         if (drawUnitCountBadge(unitBase2)) {
                             z9 = true;
@@ -715,8 +712,8 @@ public class GameInterfaceRenderer extends Serializable {
                 }
                 if (z8) {
                     for (GameObject gameObject4 : GameObject.fastGameObjectList) {
-                        if (gameObject4 instanceof UnitBase) {
-                            ((UnitBase) gameObject4).lastSelectedTick = this.gameEngine.renderTimeMillis;
+                        if (gameObject4 instanceof UnitBase unitBase1) {
+                            (unitBase1).lastSelectedTick = this.gameEngine.renderTimeMillis;
                         }
                     }
                 }
@@ -905,7 +902,7 @@ public class GameInterfaceRenderer extends Serializable {
         int size3 = arrayList.size();
         for (int i2 = 0; i2 < size3; i2++) {
             BaseUnit baseUnit3 = (BaseUnit) arrayList.get(i2);
-            if (this.gameUI.canControlUnit(baseUnit3) && (baseUnit3 instanceof OrderableUnit) && !((OrderableUnit) baseUnit3).aS()) {
+            if (this.gameUI.canControlUnit(baseUnit3) && (baseUnit3 instanceof OrderableUnit orderableUnit) && !(orderableUnit).aS()) {
                 z2 = true;
             }
         }
@@ -925,8 +922,7 @@ public class GameInterfaceRenderer extends Serializable {
             if (selectedUnitCount == 1 && baseUnitE != null && (fastArrayListE = baseUnitE.e(true)) != null && fastArrayListE.size() > 0) {
                 for (int i3 = 0; i3 < fastArrayListE.size; i3++) {
                     AbstractUnitAction abstractUnitAction2 = (AbstractUnitAction) fastArrayListE.get(i3);
-                    if (abstractUnitAction2 instanceof WrapperUnitAction) {
-                        WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction2;
+                    if (abstractUnitAction2 instanceof WrapperUnitAction wrapperUnitAction) {
                         for (WrapperUnitAction wrapperUnitAction2 : this.gameObjectList) {
                             if (wrapperUnitAction2.a(wrapperUnitAction)) {
                                 fastArrayListE.set(i3, wrapperUnitAction2);
@@ -936,8 +932,8 @@ public class GameInterfaceRenderer extends Serializable {
                 }
                 this.gameObjectList.clear();
                 for (AbstractUnitAction abstractUnitAction3 : fastArrayListE) {
-                    if (abstractUnitAction3 instanceof WrapperUnitAction) {
-                        this.gameObjectList.add((WrapperUnitAction) abstractUnitAction3);
+                    if (abstractUnitAction3 instanceof WrapperUnitAction wrapperUnitAction1) {
+                        this.gameObjectList.add(wrapperUnitAction1);
                     }
                     this.unitList.add(abstractUnitAction3);
                 }
@@ -1035,8 +1031,8 @@ public class GameInterfaceRenderer extends Serializable {
         int size = this.gameUI.selectedUnitsList.size();
         for (int i = 0; i < size; i++) {
             BaseUnit baseUnit = baseUnitArrA[i];
-            if (baseUnit instanceof OrderableUnit) {
-                this.unitList4.add((OrderableUnit) baseUnit);
+            if (baseUnit instanceof OrderableUnit orderableUnit1) {
+                this.unitList4.add(orderableUnit1);
             }
         }
         return this.unitList4;
@@ -1052,8 +1048,8 @@ public class GameInterfaceRenderer extends Serializable {
         if (abstractUnitAction.isWaitingForTarget()) {
             return true;
         }
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            return this.gameUI.canControlUnit(((WrapperUnitAction) abstractUnitAction).unit);
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction3) {
+            return this.gameUI.canControlUnit((wrapperUnitAction3).unit);
         }
         ArrayList<OrderableUnit> arrayListG = getSelectedOrderableUnits();
         ActionId actionId = abstractUnitAction.getActionId();
@@ -1068,8 +1064,8 @@ public class GameInterfaceRenderer extends Serializable {
     /* JADX INFO: renamed from: a */
     private boolean drawUnselectAllButton(AbstractUnitAction abstractUnitAction, ArrayList arrayList) {
         FilteredUnitAction filteredUnitAction = null;
-        if (abstractUnitAction instanceof FilteredUnitAction) {
-            filteredUnitAction = (FilteredUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof FilteredUnitAction filteredUnitAction1) {
+            filteredUnitAction = filteredUnitAction1;
         }
         if (filteredUnitAction != null && filteredUnitAction.d == GameUI.globalSelectionCounter) {
             return filteredUnitAction.e;
@@ -1087,8 +1083,7 @@ public class GameInterfaceRenderer extends Serializable {
         if (abstractUnitAction.isWaitingForTarget()) {
             return true;
         }
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             if (!wrapperUnitAction.isAvailable(wrapperUnitAction.unit)) {
                 return false;
             }
@@ -1114,8 +1109,7 @@ public class GameInterfaceRenderer extends Serializable {
         if (abstractUnitAction.isWaitingForTarget()) {
             return true;
         }
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            WrapperUnitAction wrapperUnitAction = (WrapperUnitAction) abstractUnitAction;
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction) {
             if (wrapperUnitAction.canAfford((BaseUnit) wrapperUnitAction.unit, true)) {
                 return true;
             }
@@ -1160,8 +1154,8 @@ public class GameInterfaceRenderer extends Serializable {
         if (abstractUnitAction.isLockedAndDisabled()) {
             return null;
         }
-        if (abstractUnitAction instanceof WrapperUnitAction) {
-            SpecialActionBlockEffect specialActionBlockEffectB = SpecialActionBlockEffect.b(((WrapperUnitAction) abstractUnitAction).unit, abstractUnitAction.getActionId());
+        if (abstractUnitAction instanceof WrapperUnitAction wrapperUnitAction1) {
+            SpecialActionBlockEffect specialActionBlockEffectB = SpecialActionBlockEffect.b((wrapperUnitAction1).unit, abstractUnitAction.getActionId());
             if (specialActionBlockEffectB == null) {
                 return null;
             }
@@ -1171,8 +1165,7 @@ public class GameInterfaceRenderer extends Serializable {
             }
         }
         for (BaseUnit baseUnit : this.gameUI.selectedUnitsList) {
-            if (baseUnit instanceof OrderableUnit) {
-                OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+            if (baseUnit instanceof OrderableUnit orderableUnit) {
                 if (orderableUnit.validateActionId(abstractUnitAction.getActionId()) == null) {
                     continue;
                 } else {
@@ -2152,8 +2145,7 @@ public class GameInterfaceRenderer extends Serializable {
             str = " | ";
         }
         String str2 = VariableScope.nullOrMissingString;
-        if (abstractUnitAction instanceof PopupQueueAction) {
-            PopupQueueAction popupQueueAction = (PopupQueueAction) abstractUnitAction;
+        if (abstractUnitAction instanceof PopupQueueAction popupQueueAction) {
             if (popupQueueAction.K() < 1.0f) {
                 GameEngine gameEngine = GameEngine.getInstance();
                 float f = -1.0f;
@@ -2186,8 +2178,8 @@ public class GameInterfaceRenderer extends Serializable {
         String str2 = VariableScope.nullOrMissingString;
         CustomUnit customUnit = null;
         CustomUnitConfig customUnitConfig = null;
-        if (baseUnit instanceof CustomUnit) {
-            customUnit = (CustomUnit) baseUnit;
+        if (baseUnit instanceof CustomUnit customUnit1) {
+            customUnit = customUnit1;
             customUnitConfig = customUnit.unitConfig;
         }
         if (z) {
@@ -2225,8 +2217,7 @@ public class GameInterfaceRenderer extends Serializable {
                 str2 = str2 + "Income: +$" + Utility.padString(fCy, 1) + str;
             }
         }
-        if (baseUnit instanceof OrderableUnit) {
-            OrderableUnit orderableUnit = (OrderableUnit) baseUnit;
+        if (baseUnit instanceof OrderableUnit orderableUnit) {
             if (orderableUnit.bd() != 0.0f && !z3) {
                 str2 = str2 + "Energy: " + Utility.padString(baseUnit.currentEnergy) + "/" + Utility.padString(orderableUnit.bd()) + str;
             }
@@ -2274,7 +2265,7 @@ public class GameInterfaceRenderer extends Serializable {
         if (GameEngine.getInstance().isDebugTempMode) {
             UnitType unitTypeR = baseUnit.r();
             str2 = ((str2 + "\n") + "--Debug--" + str) + "name: " + unitTypeR.getUnitTypeDescriptionShort() + str;
-            if ((unitTypeR instanceof CustomUnitConfig) && (modInfo = ((CustomUnitConfig) unitTypeR).modInfo) != null) {
+            if ((unitTypeR instanceof CustomUnitConfig customUnitConfig2) && (modInfo = customUnitConfig2.modInfo) != null) {
                 str2 = str2 + "(mod: " + Utility.truncateToLength(modInfo.getDisplayTitle(), 30) + ")" + str;
             }
             if (baseUnit.objectId != 0) {
@@ -2307,8 +2298,7 @@ public class GameInterfaceRenderer extends Serializable {
             if (baseUnit.buildProgress < 1.0f) {
                 str2 = str2 + "built: " + Utility.padString(baseUnit.buildProgress) + str;
             }
-            if (baseUnit instanceof CustomUnit) {
-                CustomUnit customUnit2 = (CustomUnit) baseUnit;
+            if (baseUnit instanceof CustomUnit customUnit2) {
                 str2 = (str2 + "frame: " + customUnit2.animationFrameIndex + str) + "drawLayer: " + customUnit2.drawLayer + str;
                 if (customUnit2.getTags() != null) {
                     str2 = str2 + "tags: " + customUnit2.getTags() + str;
