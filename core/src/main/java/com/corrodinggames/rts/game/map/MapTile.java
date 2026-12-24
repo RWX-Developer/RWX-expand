@@ -194,7 +194,7 @@ public final class MapTile {
                 throw new MapLoadException("team has not been set for:" + property2);
             }
             if (mapLayer != null && mapLayer.lowerName.equals("units")) {
-                Log.d("RustedWarfare", "non unit on units layer at:" + ((int) s) + "," + ((int) s2));
+                Log.debug("RustedWarfare", "non unit on units layer at:" + ((int) s) + "," + ((int) s2));
                 return null;
             }
         }

@@ -634,7 +634,7 @@ public final class AndroidGraphicsContext implements com.corrodinggames.rts.game
         if (paint.getTextAlign() == Paint.Align.CENTER) {
             t.offset(-(fMeasureText / 2.0f), 0.0f);
         }
-        LogicNumberFuntion.a(t, f4);
+        LogicNumberFuntion.expandRect(t, f4);
         q();
         this.y.b(t, paint2);
         a(str, u.left + (f4 / 2.0f), u.bottom - (f4 / 2.0f), paint);

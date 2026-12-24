@@ -43,7 +43,7 @@ public class SingleTargetPassiveCallback extends FilteredUnitCallback {
         return orderableUnit.team;
     }
 
-    public void a(float range) {
+    public void setSearchRange(float range) {
         this.searchRangeSq = (range * range) + 1.0f;
         this.isReady = true;
     }

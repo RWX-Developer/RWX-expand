@@ -7,11 +7,11 @@ public abstract class MusicFactory {
     /* JADX INFO: renamed from: e */
     protected MusicManager musicManager;
 
-    public abstract Music a(String str);
+    public abstract Music createMusic(String str);
 
-    public abstract MusicTrack a();
+    public abstract MusicTrack createTrack();
 
-    public abstract void a(MusicManager musicManager);
+    public abstract void setMusicManager(MusicManager musicManager);
 
     /* JADX INFO: renamed from: b */
     public abstract void release();

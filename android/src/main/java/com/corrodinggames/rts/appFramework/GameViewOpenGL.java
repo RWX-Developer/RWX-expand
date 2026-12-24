@@ -458,7 +458,7 @@ public class GameViewOpenGL extends GLSurfaceViewShared implements InputContext,
                 OpenGLGraphicsRenderer openGLGraphicsRenderer3 = this.canvasDirectGL;
                 OpenGLRenderer openGLRenderer2 = openGLGraphicsRenderer3.b;
                 if (OpenGLGraphicsRenderer.f) {
-                    openGLRenderer2.a("GL - #tex: " + OpenGLRenderer.G + " tex size:" + LogicNumberFuntion.d(OpenGLRenderer.H), 70.0f, 90.0f, openGLRenderer2.F);
+                    openGLRenderer2.a("GL - #tex: " + OpenGLRenderer.G + " tex size:" + LogicNumberFuntion.formatBytes(OpenGLRenderer.H), 70.0f, 90.0f, openGLRenderer2.F);
                 }
                 openGLRenderer2.rwxFlushText();
                 openGLGraphicsRenderer3.b.b((C0009fo) null);

@@ -12,25 +12,25 @@ import java.util.ArrayList;
 
 /* Core fallback for Android Storage Access Framework paths. */
 public class SafFileLoader extends IFileLoader {
-    public static void h(String str) {
+    public static void logDebug(String str) {
         GameEngine.log("Saf: " + str);
     }
 
-    public static void i(String str) {
+    public static void logVerbose(String str) {
     }
 
-    public static void j(String str) {
+    public static void logWarn(String str) {
         GameEngine.log("Saf: " + str);
     }
 
-    public static void k(String str) {
+    public static void logError(String str) {
     }
 
-    public static boolean l(String str) {
+    public static boolean isSafLink(String str) {
         return str.contains(".[saflink]/") || str.contains(".[saflink]\\") || str.endsWith(".[saflink]");
     }
 
-    public static String m(String str) {
+    public static String extractSafLinkRoot(String str) {
         int iIndexOf = str.indexOf(".[saflink]/");
         int iIndexOf2 = str.indexOf(".[saflink]\\");
         if (iIndexOf2 != -1 && (iIndexOf2 < iIndexOf || iIndexOf == -1)) {
@@ -45,8 +45,8 @@ public class SafFileLoader extends IFileLoader {
         return str.substring(0, iIndexOf + ".[saflink]".length());
     }
 
-    public static String n(String str) {
-        String strSubstring = str.substring(m(str).length());
+    public static String getPathInZip(String str) {
+        String strSubstring = str.substring(extractSafLinkRoot(str).length());
         if (strSubstring.startsWith("/") || strSubstring.startsWith("\\")) {
             strSubstring = strSubstring.substring(1);
         }
@@ -70,14 +70,14 @@ public class SafFileLoader extends IFileLoader {
                 }
             }
             if (i != 0) {
-                j("getPathInZip: Backtracking attempt out of zip: " + strSubstring);
+                logWarn("getPathInZip: Backtracking attempt out of zip: " + strSubstring);
             }
             strSubstring = Utility.joinStrings("/", arrayList);
         }
         return strSubstring;
     }
 
-    public static String a(String str, boolean z) {
+    public static String registerTree(String str, boolean z) {
         String link = SafPlatformBridge.registerTree(str);
         if (link == null) {
             FileHelper.setLastError("Unable to register SAF folder");

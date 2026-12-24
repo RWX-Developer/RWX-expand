@@ -421,10 +421,10 @@ public final class LevelLoader {
                 }
             }
             if (!GameEngine.isNonAndroidVersion) {
-                Log.a("RustedWarfare", "getNativeHeapSize" + String.valueOf(Debug.getNativeHeapSize()));
-                Log.a("RustedWarfare", "getNativeHeapAllocatedSize" + String.valueOf(Debug.getNativeHeapAllocatedSize()));
-                Log.a("RustedWarfare", "getNativeHeapFreeSize" + String.valueOf(Debug.getNativeHeapFreeSize()));
-                Log.a("RustedWarfare", "Runtime.getRuntime().maxMemory()" + String.valueOf(Runtime.getRuntime().maxMemory()));
+                Log.info("RustedWarfare", "getNativeHeapSize" + String.valueOf(Debug.getNativeHeapSize()));
+                Log.info("RustedWarfare", "getNativeHeapAllocatedSize" + String.valueOf(Debug.getNativeHeapAllocatedSize()));
+                Log.info("RustedWarfare", "getNativeHeapFreeSize" + String.valueOf(Debug.getNativeHeapFreeSize()));
+                Log.info("RustedWarfare", "Runtime.getRuntime().maxMemory()" + String.valueOf(Runtime.getRuntime().maxMemory()));
             }
             gl.rwxNotifyGameThread();
             gl.accumulator = 0.0f;

@@ -42,9 +42,9 @@ public class GameStateManager {
                 throw new IOException("openFileOutput NullPointerException", e2);
             }
         } catch (FileNotFoundException e3) {
-            Log.b("RustedWarfare", "file save error:", e3);
+            Log.error("RustedWarfare", "file save error:", e3);
         } catch (IOException e4) {
-            Log.b("RustedWarfare", "file save error:", e4);
+            Log.error("RustedWarfare", "file save error:", e4);
         }
         if (this.d) {
             try {
@@ -54,7 +54,7 @@ public class GameStateManager {
                 dataOutputStream2.close();
                 fileOutputStream.close();
             } catch (IOException e5) {
-                Log.b("RustedWarfare", "file read error:", e5);
+                Log.error("RustedWarfare", "file read error:", e5);
             }
         }
     }
@@ -81,7 +81,7 @@ public class GameStateManager {
             dataOutputStream.flush();
             return true;
         } catch (IOException e2) {
-            Log.b("RustedWarfare", "file save error:", e2);
+            Log.error("RustedWarfare", "file save error:", e2);
             return false;
         }
     }
@@ -91,29 +91,29 @@ public class GameStateManager {
             return;
         }
         boolean zA = false;
-        Log.d("RustedWarfare", "Trying to load from internal memory");
+        Log.debug("RustedWarfare", "Trying to load from internal memory");
         try {
             FileInputStream fileInputStreamA = new FileInputStream(localFile(this.saveFileName));
             zA = a(new DataInputStream(fileInputStreamA));
             if (zA) {
-                Log.d("RustedWarfare", "loaded from internal memory");
+                Log.debug("RustedWarfare", "loaded from internal memory");
             }
             fileInputStreamA.close();
         } catch (IOException e2) {
-            Log.b("RustedWarfare", "file read error:", e2);
+            Log.error("RustedWarfare", "file read error:", e2);
         }
         if (this.d && !zA) {
-            Log.d("RustedWarfare", "Trying to load from SD");
+            Log.debug("RustedWarfare", "Trying to load from SD");
             try {
                 FileInputStream fileInputStream = new FileInputStream(new File(CoreFileSystem.externalStorageDirectory(), this.backupFileName));
                 DataInputStream dataInputStream = new DataInputStream(fileInputStream);
                 if (a(dataInputStream)) {
-                    Log.d("RustedWarfare", "loaded from SD");
+                    Log.debug("RustedWarfare", "loaded from SD");
                 }
                 dataInputStream.close();
                 fileInputStream.close();
             } catch (IOException e3) {
-                Log.b("RustedWarfare", "file read error:", e3);
+                Log.error("RustedWarfare", "file read error:", e3);
             }
         }
     }
@@ -122,7 +122,7 @@ public class GameStateManager {
         try {
             int i = dataInputStream.readInt();
             if (i > 1) {
-                Log.d("RustedWarfare", "Warning file is at version:" + i);
+                Log.debug("RustedWarfare", "Warning file is at version:" + i);
                 return false;
             }
             dataInputStream.readInt();
@@ -134,7 +134,7 @@ public class GameStateManager {
                 gameStateData.a = dataInputStream.readInt();
                 String utf = dataInputStream.readUTF();
                 if (utf.equals("maps/challenge/l030;Level 5.tmx")) {
-                    Log.d("RustedWarfare", "converting:" + utf);
+                    Log.debug("RustedWarfare", "converting:" + utf);
                     utf = "maps/challenge/l090;Level 7.tmx";
                 }
                 gameStateData.mapPath = utf;
@@ -148,7 +148,7 @@ public class GameStateManager {
             }
             return true;
         } catch (IOException e2) {
-            Log.b("RustedWarfare", "file read error:", e2);
+            Log.error("RustedWarfare", "file read error:", e2);
             return false;
         }
     }
@@ -181,7 +181,7 @@ public class GameStateManager {
     public GameStateData b(String str) {
         String strA = a(str);
         GameStateData gameStateData = (GameStateData) this.states.get(strA);
-        Log.d("RustedWarfare", "StateEngine: get(" + str + ")=" + gameStateData + "  (key=" + strA + ")");
+        Log.debug("RustedWarfare", "StateEngine: get(" + str + ")=" + gameStateData + "  (key=" + strA + ")");
         if (gameStateData == null) {
             gameStateData = new GameStateData(this);
             gameStateData.a = 1;

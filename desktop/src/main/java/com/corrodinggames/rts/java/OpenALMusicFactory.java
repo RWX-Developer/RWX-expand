@@ -41,17 +41,17 @@ public class OpenALMusicFactory extends MusicFactory {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicFactory
-    public Music a(String str) {
+    public Music createMusic(String str) {
         return new OpenALMusic(str, this);
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicFactory
-    public MusicTrack a() {
+    public MusicTrack createTrack() {
         return new OpenALMusicTrack(this);
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicFactory
-    public void a(MusicManager musicManager) {
+    public void setMusicManager(MusicManager musicManager) {
         this.musicManager = musicManager;
     }
 

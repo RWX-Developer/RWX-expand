@@ -450,7 +450,7 @@ public class SettingsEngine {
         editorEdit.putBoolean("enableMouseCapture", this.enableMouseCapture);
         editorEdit.putBoolean("androidNoSoundPrioritiesDebug", this.androidNoSoundPrioritiesDebug);
         editorEdit.putBoolean("disableDigitGrouping", this.disableDigitGrouping);
-        Log.d("RustedWarfare", "put mv:" + this.musicVolume);
+        Log.debug("RustedWarfare", "put mv:" + this.musicVolume);
         editorEdit.putFloat("musicVolume", this.musicVolume);
         editorEdit.putFloat("masterVolume", this.masterVolume);
         editorEdit.putFloat("gameVolume", this.gameVolume);
@@ -639,7 +639,7 @@ public class SettingsEngine {
         GameEngine.log("External saf link: " + str);
         GameEngine.log("External saf shown path: " + str2);
         GameEngine.log("External saf extra: " + str3);
-        String strA = SafFileLoader.a(str, true);
+        String strA = SafFileLoader.registerTree(str, true);
         GameEngine.log("safVirualPathBase: " + strA);
         if (strA == null) {
             gameEngine.settingsEngine.externalSAFWorking = false;

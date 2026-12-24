@@ -116,12 +116,12 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void a(CustomUnit customUnit, float f) {
-        b(customUnit, f);
+    public void onFrameUpdate(CustomUnit customUnit, float f) {
+        onFramePostUpdate(customUnit, f);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void b(CustomUnit customUnit, float f) {
+    public void onFramePostUpdate(CustomUnit customUnit, float f) {
         float f2;
         GameEngine gameEngine = GameEngine.getInstance();
         CustomUnitConfig customUnitConfig = customUnit.unitConfig;
@@ -268,18 +268,18 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void b(CustomUnit customUnit) {
+    public void onCreate(CustomUnit customUnit) {
         a(customUnit, true);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void c(CustomUnit customUnit) {
+    public void onRemove(CustomUnit customUnit) {
         a(customUnit, true);
     }
 
 
     @Override
-    public void a(CustomUnit j) {
+    public void onAnimationReverse(CustomUnit j) {
         boolean var2 = false;
         FastArrayList var3 = j.unitConfig.attachmentSlotDefinitions;
         Object[] var4 = var3.a();
@@ -330,12 +330,12 @@ public final class AttachmentManagerHook extends CustomUnitRenderHook {
         }
 
         if (var2) {
-            this.b(j, 0.0F);
+            this.onFramePostUpdate(j, 0.0F);
         }
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void a(CustomUnit customUnit, CustomUnitConfig customUnitConfig) {
+    public void onAttachConfig(CustomUnit customUnit, CustomUnitConfig customUnitConfig) {
         FastArrayList fastArrayList = customUnit.C;
         FastArrayList fastArrayList2 = customUnit.unitConfig.attachmentSlotDefinitions;
         if (fastArrayList2.size() == 0) {

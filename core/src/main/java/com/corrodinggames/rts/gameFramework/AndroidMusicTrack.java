@@ -17,43 +17,43 @@ public class AndroidMusicTrack extends MusicTrack {
     }
 
     @Override
-    public void a(Music music) {
+    public void setMusic(Music music) {
         this.music = (AndroidMusic) music;
     }
 
     @Override
-    public void a(boolean z) {
+    public void load(boolean z) {
         this.playing = true;
     }
 
     @Override
-    public void a() {
+    public void pause() {
         this.playing = false;
     }
 
     @Override
-    public void b() {
+    public void play() {
         this.playing = true;
     }
 
     @Override
-    public boolean c() {
+    public boolean isPlaying() {
         return this.playing;
     }
 
     @Override
-    public void d() {
+    public void stop() {
         this.playing = false;
     }
 
     @Override
-    public void e() {
+    public void dispose() {
         this.playing = false;
         this.factory.playingPlayers.remove(this);
     }
 
     @Override
-    public void a(float f) {
+    public void setVolume(float f) {
         this.volume = f;
     }
 }

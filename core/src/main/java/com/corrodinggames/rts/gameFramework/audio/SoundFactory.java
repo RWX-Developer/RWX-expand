@@ -9,12 +9,12 @@ import java.util.HashMap;
 public abstract class SoundFactory {
     HashMap h = new HashMap();
 
-    public abstract Sound a(int i);
+    public abstract Sound createSound(int i);
 
-    public abstract Sound a(String str, AssetInputStream assetInputStream, boolean z);
+    public abstract Sound createSoundFromAsset(String str, AssetInputStream assetInputStream, boolean z);
 
     public abstract void initialize();
 
-    public void a() {
+    public void poll() {
     }
 }

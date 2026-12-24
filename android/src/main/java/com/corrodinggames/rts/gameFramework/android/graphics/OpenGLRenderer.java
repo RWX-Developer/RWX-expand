@@ -1048,7 +1048,7 @@ public class OpenGLRenderer implements GraphicsRenderer {
         if (textSize < 10) {
             textSize = 10;
         }
-        boolean zR = LogicNumberFuntion.r(str);
+        boolean zR = LogicNumberFuntion.containsNonAscii(str);
         int i = zR ? 24 : textSize;
         if (this.M == null) {
             this.M = a(24, false, true);

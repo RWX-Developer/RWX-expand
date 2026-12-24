@@ -15,36 +15,36 @@ public class NullMusicTrack extends MusicTrack {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void a(Music music) {
+    public void setMusic(Music music) {
         this.music = (NullMusic) music;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void a(boolean z) {
+    public void load(boolean z) {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void a() {
+    public void pause() {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void b() {
+    public void play() {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void d() {
+    public void stop() {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void e() {
+    public void dispose() {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public boolean c() {
+    public boolean isPlaying() {
         return true;
     }
 
     @Override // com.corrodinggames.rts.gameFramework.MusicTrack
-    public void a(float f) {
+    public void setVolume(float f) {
     }
 }

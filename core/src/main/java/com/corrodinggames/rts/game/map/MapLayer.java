@@ -415,7 +415,7 @@ public class MapLayer {
     /* JADX INFO: renamed from: a */
     void initNameAndFlags(String str) {
         this.name = str;
-        Log.d("RustedWarfare", "MapLayer create: " + str);
+        Log.debug("RustedWarfare", "MapLayer create: " + str);
         if (str != null) {
             this.lowerName = str.toLowerCase(Locale.ENGLISH);
         }

@@ -381,32 +381,32 @@ public class CustomUnitDecalRenderer extends CustomUnitRenderHook {
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void b(CustomUnit customUnit, float f) {
+    public void onFramePostUpdate(CustomUnit customUnit, float f) {
         GameEngine.getInstance();
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void a(CustomUnit customUnit) {
+    public void onAnimationReverse(CustomUnit customUnit) {
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void d(CustomUnit customUnit, float f) {
+    public void onRenderUnder(CustomUnit customUnit, float f) {
         a(customUnit, f, DecalLayer.shadow, this.c);
         a(customUnit, f, DecalLayer.beforeBody, this.e);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void e(CustomUnit customUnit, float f) {
+    public void onRenderOver(CustomUnit customUnit, float f) {
         a(customUnit, f, DecalLayer.afterBody, this.f);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void c(CustomUnit customUnit, float f) {
+    public void onRenderMiddle(CustomUnit customUnit, float f) {
         a(customUnit, f, DecalLayer.onTop, this.d);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void f(CustomUnit customUnit, float f) {
+    public void onRenderFinal(CustomUnit customUnit, float f) {
         a(customUnit, f, DecalLayer.beforeUI, this.g);
     }
 

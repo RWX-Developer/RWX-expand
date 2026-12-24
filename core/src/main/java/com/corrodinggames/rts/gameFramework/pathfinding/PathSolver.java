@@ -194,7 +194,7 @@ public final class PathSolver implements Runnable {
 
     public void a(UnitMovementType unitMovementType, short s, short s2, Float f) {
         if (PathEngine.a) {
-            Log.d("RustedWarfare", "path start is:" + ((int) s) + "," + ((int) s2));
+            Log.debug("RustedWarfare", "path start is:" + ((int) s) + "," + ((int) s2));
         }
         PathPoint pathPoint = new PathPoint(s, s2);
         pathPoint.a(this, (byte) 0, this.i);
@@ -210,7 +210,7 @@ public final class PathSolver implements Runnable {
 
     public void a(short s, short s2, short s3) {
         if (PathEngine.a) {
-            Log.d("RustedWarfare", "path end is:" + ((int) s) + "," + ((int) s2) + " size:" + ((int) s3));
+            Log.debug("RustedWarfare", "path end is:" + ((int) s) + "," + ((int) s2) + " size:" + ((int) s3));
         }
         PathPoint pathPoint = new PathPoint(s, s2);
         pathPoint.a(this, (byte) 1, (byte) 0);
@@ -273,7 +273,7 @@ public final class PathSolver implements Runnable {
         int n6 = path.p ? 7 : 1;
         int n7 = path.q;
         if (PathEngine.a) {
-            Log.d("RustedWarfare", "starting path for:" + this.n.a.toString());
+            Log.debug("RustedWarfare", "starting path for:" + this.n.a.toString());
         }
         PathPoint pathPoint = this.r;
         PathPoint pathPoint2 = this.q;
@@ -299,7 +299,7 @@ public final class PathSolver implements Runnable {
         }
         if (s3 == n9 && s4 == n10) {
             if (PathEngine.a) {
-                Log.d("RustedWarfare", "no point pathing when start=end");
+                Log.debug("RustedWarfare", "no point pathing when start=end");
             }
             linkedList.clear();
             linkedList.add((Object) new PathPoint((short) n9, (short) n10));
@@ -307,7 +307,7 @@ public final class PathSolver implements Runnable {
         }
         if (this.n.a.equals((Object) UnitMovementType.NONE)) {
             if (PathEngine.a) {
-                Log.d("RustedWarfare", "no point pathing for none");
+                Log.debug("RustedWarfare", "no point pathing for none");
             }
             linkedList.clear();
             return linkedList;
@@ -331,7 +331,7 @@ public final class PathSolver implements Runnable {
         // 没有任何地形能抵达目的地，直接判不可达，不再改终点找「最近可达点」。
         if (!RwxPathRules.sameTerrainGroup(this, s3, s4, n9, n10, s5)) {
             if (PathEngine.a) {
-                Log.d("RustedWarfare", "end is blocked on isolated groups");
+                Log.debug("RustedWarfare", "end is blocked on isolated groups");
             }
             path.endUnreachable = true;
             linkedList.clear();
@@ -379,7 +379,7 @@ public final class PathSolver implements Runnable {
             if ((pathOpenListNode = (pathOpenListPool = n5 == 0 ? this.o : this.p).c()) == null) {
                 if (n5 != 0) continue;
                 if (!PathEngine.a) break;
-                Log.d("RustedWarfare", "listNode==null for normal side ending path");
+                Log.debug("RustedWarfare", "listNode==null for normal side ending path");
                 break;
             }
             PathPoint pathPoint3 = pathPoint2.a(pathOpenListNode);
@@ -390,7 +390,7 @@ public final class PathSolver implements Runnable {
             if (n5 == 0) {
                 if (RwxPathRules.withinGoalRadius(pathPoint3.tileX, pathPoint3.tileY, n9, n10, s5)) {
                     if (PathEngine.a) {
-                        Log.d("RustedWarfare", "Over goal: real end");
+                        Log.debug("RustedWarfare", "Over goal: real end");
                     }
                     s = 1;
                 }
@@ -399,7 +399,7 @@ public final class PathSolver implements Runnable {
                 pathPoint.a(pathPoint3);
                 if (!bl3) {
                     if (PathEngine.a) {
-                        Log.d("RustedWarfare", "Not closedOnOtherSide");
+                        Log.debug("RustedWarfare", "Not closedOnOtherSide");
                     }
                     n4 = pathPoint2.tileX;
                     s8 = pathPoint2.tileY;
@@ -408,16 +408,16 @@ public final class PathSolver implements Runnable {
                 }
                 PathPoint pathPoint4 = pathPoint.f(this, by2);
                 if (pathPoint4 == null) {
-                    Log.d("RustedWarfare", "findPath: otherConnection==null");
-                    Log.d("RustedWarfare", "currentNode:" + pathPoint2.tileX + "," + pathPoint2.tileY);
-                    Log.d("RustedWarfare", "currentNode cost normal:" + pathPoint2.a(this, (byte) 0));
-                    Log.d("RustedWarfare", "currentNode cost opposite:" + pathPoint2.a(this, (byte) 1));
+                    Log.debug("RustedWarfare", "findPath: otherConnection==null");
+                    Log.debug("RustedWarfare", "currentNode:" + pathPoint2.tileX + "," + pathPoint2.tileY);
+                    Log.debug("RustedWarfare", "currentNode cost normal:" + pathPoint2.a(this, (byte) 0));
+                    Log.debug("RustedWarfare", "currentNode cost opposite:" + pathPoint2.a(this, (byte) 1));
                     linkedList.clear();
                     return linkedList;
                 }
                 if (n5 == 0) {
                     if (PathEngine.a) {
-                        Log.d("RustedWarfare", "closing path runFromOppositeSide=false");
+                        Log.debug("RustedWarfare", "closing path runFromOppositeSide=false");
                     }
                     s9 = pathPoint2.tileX;
                     s10 = pathPoint2.tileY;
@@ -425,7 +425,7 @@ public final class PathSolver implements Runnable {
                     s8 = pathPoint4.tileY;
                 } else {
                     if (PathEngine.a) {
-                        Log.d("RustedWarfare", "closing path runFromOppositeSide=true");
+                        Log.debug("RustedWarfare", "closing path runFromOppositeSide=true");
                     }
                     s9 = pathPoint4.tileX;
                     s10 = pathPoint4.tileY;
@@ -525,9 +525,9 @@ public final class PathSolver implements Runnable {
             }
         }
         if (PathEngine.a) {
-            Log.d("RustedWarfare", "grid path finshed in :" + n2 + " ticks");
+            Log.debug("RustedWarfare", "grid path finshed in :" + n2 + " ticks");
             long l = System.currentTimeMillis() - this.y;
-            Log.d("RustedWarfare", "grid path done in:" + l);
+            Log.debug("RustedWarfare", "grid path done in:" + l);
         }
         long l = System.currentTimeMillis();
         if (!bl2) {
@@ -537,12 +537,12 @@ public final class PathSolver implements Runnable {
                 if (PATH_STATS) {
                     unreachableCount++;
                     if (unreachableCount % 100 == 1) {
-                        Log.a("RustedWarfare", "RWX_PATHSTATS unreachable=" + unreachableCount + " solved=" + solvedCount);
+                        Log.info("RustedWarfare", "RWX_PATHSTATS unreachable=" + unreachableCount + " solved=" + solvedCount);
                     }
                 }
             }
             if (PathEngine.a) {
-                Log.d("RustedWarfare", "could not find end node");
+                Log.debug("RustedWarfare", "could not find end node");
             }
             // RWX：假终点流程整体取消（老师决定）。目标走不到就是走不到，
             // 不再「改成最近的能站格」——那正是单位莫名开去地图边缘的来源。
@@ -565,7 +565,7 @@ public final class PathSolver implements Runnable {
         this.z = GameEngine.getCurrentTimeMillis();
         if (PathEngine.a) {
             long l4 = this.z - this.y;
-            Log.d("RustedWarfare", "path(" + path.pathId + ") finished in:" + l4);
+            Log.debug("RustedWarfare", "path(" + path.pathId + ") finished in:" + l4);
         }
         if (PathEngine.l && !GameEngine.getInstance().isMenuBackgroundMap) {
             Debug.stopMethodTracing();

@@ -12,20 +12,20 @@ public class NullSound extends SoundFactory {
     }
 
     @Override // com.corrodinggames.rts.gameFramework.audio.SoundFactory
-    public Sound a(int i) {
+    public Sound createSound(int i) {
         return new com.corrodinggames.rts.gameFramework.sound.NullSound(Utility.getFieldNameByValue(R.raw.class, i), this);
     }
 
     @Override // com.corrodinggames.rts.gameFramework.audio.SoundFactory
-    public Sound a(String str, AssetInputStream assetInputStream, boolean z) {
+    public Sound createSoundFromAsset(String str, AssetInputStream assetInputStream, boolean z) {
         return new com.corrodinggames.rts.gameFramework.sound.NullSound(str, this);
     }
 
-    public static Sound b() {
+    public static Sound createOutOfMemorySound() {
         return new com.corrodinggames.rts.gameFramework.sound.NullSound("Null (from out of memory)", null);
     }
 
-    public static Sound a(String str) {
+    public static Sound createNullSound(String str) {
         return new com.corrodinggames.rts.gameFramework.sound.NullSound("Null sound - " + str, null);
     }
 }

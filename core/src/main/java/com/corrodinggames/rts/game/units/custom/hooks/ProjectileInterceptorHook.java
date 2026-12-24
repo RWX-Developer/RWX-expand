@@ -18,8 +18,8 @@ import io.github.rwx.geometry.PointF;
  * rotation 依旧由引擎每帧递减，这里绝不再写正数把它"充回去"。
  */
 public class ProjectileInterceptorHook extends CustomUnitRenderHook {
-    public static final CustomUnitRenderHook a = new ProjectileInterceptorHook();
-    static final PointF b = new PointF();
+    public static final CustomUnitRenderHook INSTANCE = new ProjectileInterceptorHook();
+    static final PointF SCRATCH_POINT = new PointF();
 
     /**
      * fireDelay 额外等待累加器（frameDelta 帧单位）。
@@ -61,19 +61,19 @@ public class ProjectileInterceptorHook extends CustomUnitRenderHook {
     private static final int RWX_LOG_MAX = 400;
 
     @Override
-    public void b(CustomUnit customUnit, float f) {
+    public void onFramePostUpdate(CustomUnit customUnit, float f) {
         CustomUnitConfig customUnitConfig = customUnit.unitConfig;
         int techLevel = customUnit.getTechLevel();
         for (int i = 0; i < techLevel; i++) {
             TurretConfig turretConfig = customUnitConfig.turrets[i];
             if (turretConfig.laserDefenceEnergyUse != null && customUnit.currentEnergy > 0.0f && !customUnit.v) {
                 float fFloatValue = turretConfig.laserDefenceEnergyUse.floatValue();
-                b.a(customUnit.E(i));
+                SCRATCH_POINT.a(customUnit.E(i));
                 float fM = customUnit.m();
                 if (turretConfig.limitingRange < 99999.0f) {
                     fM = turretConfig.limitingRange;
                 }
-                if (LaserDefense.attackTarget(customUnit, b.x, b.y, customUnit.posZ, fM, fFloatValue)) {
+                if (LaserDefense.attackTarget(customUnit, SCRATCH_POINT.x, SCRATCH_POINT.y, customUnit.posZ, fM, fFloatValue)) {
                 }
                 if (customUnit.currentEnergy < 0.0f) {
                     customUnit.currentEnergy = 0.0f;
@@ -81,16 +81,16 @@ public class ProjectileInterceptorHook extends CustomUnitRenderHook {
                 }
             }
             if (turretConfig.interceptProjectiles) {
-                a(customUnit, turretConfig, f);
+                interceptProjectile(customUnit, turretConfig, f);
             }
         }
     }
 
-    public static void a(CustomUnit customUnit, TurretConfig turretConfig) {
-        a(customUnit, turretConfig, 0.0f);
+    public static void interceptProjectile(CustomUnit customUnit, TurretConfig turretConfig) {
+        interceptProjectile(customUnit, turretConfig, 0.0f);
     }
 
-    public static void a(CustomUnit customUnit, TurretConfig turretConfig, float frameDelta) {
+    public static void interceptProjectile(CustomUnit customUnit, TurretConfig turretConfig, float frameDelta) {
         if (turretConfig == null || !turretConfig.interceptProjectiles) {
             return;
         }
@@ -432,7 +432,7 @@ public class ProjectileInterceptorHook extends CustomUnitRenderHook {
                 && (projectile.sourceUnit.team.d(customUnit.team) || projectile.sourceUnit.team == customUnit.team)) {
             return false;
         }
-        if (projectile.lifeTimer <= 0.0f || a(projectile)) {
+        if (projectile.lifeTimer <= 0.0f || hasChildProjectiles(projectile)) {
             return false;
         }
         return true;
@@ -576,7 +576,7 @@ public class ProjectileInterceptorHook extends CustomUnitRenderHook {
         }
     }
 
-    public static boolean a(Projectile projectile) {
+    public static boolean hasChildProjectiles(Projectile projectile) {
         Object[] objArrA = Projectile.a.a();
         int i = Projectile.a.size;
         for (int i2 = 0; i2 < i; i2++) {

@@ -577,7 +577,7 @@ public class TurretConfig {
         turretConfig.laserDefenceEnergyUse = iniFile.getFloat(str, "laserDefenceEnergyUse", turretConfig.laserDefenceEnergyUse);
         if (turretConfig.laserDefenceEnergyUse != null) {
             customUnitConfig.hasLaserDefenceTurret = true;
-            customUnitConfig.a(ProjectileInterceptorHook.a);
+            customUnitConfig.a(ProjectileInterceptorHook.INSTANCE);
         }
         // RWX：拦截炮塔由 interceptProjectiles 显式开启；withTags 退化成「只拦这些标签」的过滤器。
         // 三态：没写这个键 = null，留给下面按旧规则推断（兼容老模组）
@@ -595,7 +595,7 @@ public class TurretConfig {
         }
         if (turretConfig.interceptProjectiles || turretConfig.interceptProjectilesWithTags != null || turretConfig.interceptProjectilesWithoutTags != null) {
             customUnitConfig.hasProjectileInterceptorTurret = true;
-            customUnitConfig.a(ProjectileInterceptorHook.a);
+            customUnitConfig.a(ProjectileInterceptorHook.INSTANCE);
         }
         // 这三个键必须无条件解析：旧模组可能只写了它们，条件解析会让 luke 报「键未使用」直接加载失败。
         turretConfig.interceptProjectilesAndTargetingGroundUnderDistance = iniFile.getFloat(str, "interceptProjectiles_andTargetingGroundUnderDistance", Float.valueOf(turretConfig.interceptProjectilesAndTargetingGroundUnderDistance)).floatValue();

@@ -62,7 +62,7 @@ public class AndroidSoundFactory extends SoundFactory {
     }
 
     @Override
-    public void a() {
+    public void poll() {
         if (this.soundThread != null) {
             throw new RuntimeException("soundThread!=null");
         }
@@ -71,7 +71,7 @@ public class AndroidSoundFactory extends SoundFactory {
     }
 
     @Override
-    public Sound a(int resourceId) {
+    public Sound createSound(int resourceId) {
         String name = Utility.getFieldNameByValue(R.raw.class, resourceId);
         AndroidSound sound = new AndroidSound(this, name, this);
         sound.soundFactory = this;
@@ -81,7 +81,7 @@ public class AndroidSoundFactory extends SoundFactory {
     }
 
     @Override
-    public Sound a(String name, AssetInputStream assetInputStream, boolean registerByName) {
+    public Sound createSoundFromAsset(String name, AssetInputStream assetInputStream, boolean registerByName) {
         AndroidSoundFactory registrationFactory = registerByName ? this : null;
         AndroidSound sound = new AndroidSound(this, name, registrationFactory);
         sound.soundFactory = this;

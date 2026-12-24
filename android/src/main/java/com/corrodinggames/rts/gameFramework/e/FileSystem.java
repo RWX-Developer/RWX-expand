@@ -7,7 +7,7 @@ public final class FileSystem {
     private FileSystem() {
     }
 
-    public static AssetInputStream k(String path) {
+    public static AssetInputStream openAsset(String path) {
         return FileHelper.openAsset(path);
     }
 }

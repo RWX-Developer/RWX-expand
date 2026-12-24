@@ -8,17 +8,17 @@ public class AndroidMusicFactory extends MusicFactory {
     boolean loaded = false;
 
     @Override
-    public Music a(String str) {
+    public Music createMusic(String str) {
         return new AndroidMusic(str, this);
     }
 
     @Override
-    public MusicTrack a() {
+    public MusicTrack createTrack() {
         return new AndroidMusicTrack(this);
     }
 
     @Override
-    public void a(MusicManager musicManager) {
+    public void setMusicManager(MusicManager musicManager) {
         this.musicManager = musicManager;
         if (this.loaded) {
             GameEngine.log("AndroidMusicFactory already loaded");

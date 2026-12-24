@@ -801,7 +801,7 @@ public abstract class GameEngine {
         } else {
             strH = AppMetadataBridge.packageName();
         }
-        Log.d("RustedWarfare", "packageName:" + strH);
+        Log.debug("RustedWarfare", "packageName:" + strH);
         if (strH.contains("rtsdemo")) {
             return true;
         }
@@ -846,7 +846,7 @@ public abstract class GameEngine {
     }
 
     public GameEngine() {
-        Log.d("RustedWarfare", "GameEngine:GameEngine()");
+        Log.debug("RustedWarfare", "GameEngine:GameEngine()");
         if (instance != null) {
             throw new RuntimeException("gameEngine already created");
         }
@@ -854,7 +854,7 @@ public abstract class GameEngine {
     }
 
     protected void finalize() throws Throwable {
-        Log.d("RustedWarfare", "GameEngine:finalize()");
+        Log.debug("RustedWarfare", "GameEngine:finalize()");
         super.finalize();
     }
 
@@ -1066,7 +1066,7 @@ public abstract class GameEngine {
             // 安卓：经 GlobalLogger -> Timber -> FileLoggingTree，由 FileLoggingTree 按前缀分流到各分类日志文件
             GlobalLogger.INSTANCE.info("RustedWarfare", () -> str);
         } else {
-            Log.b("RustedWarfare", str);
+            Log.error("RustedWarfare", str);
             // RWX：桌面端引擎日志也按前缀分流（战斗/性能/全量/启动 -> 各自文件，其余仍走 logback 的 rwx.log）
             io.github.rwx.log.RwxLog.route(str);
         }
@@ -1602,7 +1602,7 @@ public abstract class GameEngine {
     public synchronized void stopGameThread() {
         log("--- setStopped ---");
         if (this.gameThread == null) {
-            Log.d("RustedWarfare", "gameThread already null");
+            Log.debug("RustedWarfare", "gameThread already null");
             return;
         }
         if (!isPC()) {
@@ -1618,7 +1618,7 @@ public abstract class GameEngine {
                 } catch (InterruptedException e) {
                 }
             }
-            Log.d("RustedWarfare", "thread stop");
+            Log.debug("RustedWarfare", "thread stop");
         } else {
             logWarningAndStack("currentThread is game thread");
         }

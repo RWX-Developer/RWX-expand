@@ -166,7 +166,7 @@ class TargetingQueryHeadlessTest {
                 val anyPass = LegacyPassiveCallback(false)
 
                 fun querySingle(u: OrderableUnit, range: Float) {
-                    single.a(range)
+                    single.setSearchRange(range)
                     engine.unitSpatialIndex.a(u.posX, u.posY, range, u, 1.0f / 60.0f, single)
                 }
 

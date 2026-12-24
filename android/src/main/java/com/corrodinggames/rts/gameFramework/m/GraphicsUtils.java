@@ -243,8 +243,8 @@ public final class GraphicsUtils {
         if (i7 <= 0) {
             i7 = 1;
         }
-        float fE = LogicNumberFuntion.e(1.0f, i4 / (i6 * iWidth), f2);
-        float fE2 = LogicNumberFuntion.e(1.0f, i5 / (i7 * iHeight), f2);
+        float fE = LogicNumberFuntion.lerp(1.0f, i4 / (i6 * iWidth), f2);
+        float fE2 = LogicNumberFuntion.lerp(1.0f, i5 / (i7 * iHeight), f2);
         int i8 = (int) (iWidth * fE);
         int i9 = (int) (iHeight * fE2);
         float f3 = 1.0f / fE;

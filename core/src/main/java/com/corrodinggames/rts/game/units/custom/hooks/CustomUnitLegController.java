@@ -125,7 +125,7 @@ public class CustomUnitLegController extends CustomUnitRenderHook {
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void b(CustomUnit customUnit, float f) {
+    public void onFramePostUpdate(CustomUnit customUnit, float f) {
         Effect effectCreateMuzzleFlash;
         CustomUnitConfig customUnitConfig = customUnit.unitConfig;
         LegInstance[] legInstanceArr = customUnit.legInstances;

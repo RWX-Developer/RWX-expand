@@ -575,7 +575,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         }
         Object[] objArrA = this.unitConfig.onCreateListeners.a();
         for (int i = this.unitConfig.onCreateListeners.size - 1; i >= 0; i--) {
-            ((CustomUnitRenderHook) objArrA[i]).b(this);
+            ((CustomUnitRenderHook) objArrA[i]).onCreate(this);
         }
         super.bu();
     }
@@ -588,7 +588,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         ds();
         Object[] objArrA = this.unitConfig.onCreateListeners.a();
         for (int i = this.unitConfig.onCreateListeners.size - 1; i >= 0; i--) {
-            ((CustomUnitRenderHook) objArrA[i]).c(this);
+            ((CustomUnitRenderHook) objArrA[i]).onRemove(this);
         }
         PlayerTeam.a((BaseUnit) this);
         this.factoryQueueManager.a(true);
@@ -1193,7 +1193,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (!z) {
             Object[] objArrA = this.unitConfig.onCreateListeners.a();
             for (int i7 = this.unitConfig.onCreateListeners.size - 1; i7 >= 0; i7--) {
-                ((CustomUnitRenderHook) objArrA[i7]).a(this, customUnitConfig2);
+                ((CustomUnitRenderHook) objArrA[i7]).onAttachConfig(this, customUnitConfig2);
             }
             if (this.buildProgress >= 1.0f) {
                 if (this.y.fogOfWarSightRange > unitStats.fogOfWarSightRange) {
@@ -1725,7 +1725,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             this.frameAnimationReverse = false;
             Object[] objArrA = this.unitConfig.onCreateListeners.a();
             for (int i = this.unitConfig.onCreateListeners.size - 1; i >= 0; i--) {
-                ((CustomUnitRenderHook) objArrA[i]).a(this);
+                ((CustomUnitRenderHook) objArrA[i]).onAnimationReverse(this);
             }
             b(UnitEventType.created);
         }
@@ -1860,7 +1860,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             }
             Object[] objArrA2 = customUnitConfig.onCreateListeners.a();
             for (int i2 = customUnitConfig.onCreateListeners.size - 1; i2 >= 0; i2--) {
-                ((CustomUnitRenderHook) objArrA2[i2]).a(this, f);
+                ((CustomUnitRenderHook) objArrA2[i2]).onFrameUpdate(this, f);
             }
             boolean z2 = true;
             if ((this.buildProgress < 1.0f && !customUnitConfig.autoTriggerCheckWhileNotBuilt) || (this.transportContainer != null && !customUnitConfig.canBeBuiltBy)) {
@@ -1875,7 +1875,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         }
         Object[] objArrA3 = customUnitConfig.onCreateListeners.a();
         for (int i3 = customUnitConfig.onCreateListeners.size - 1; i3 >= 0; i3--) {
-            ((CustomUnitRenderHook) objArrA3[i3]).b(this, f);
+            ((CustomUnitRenderHook) objArrA3[i3]).onFramePostUpdate(this, f);
         }
         if (this.frameAnimationPlaying) {
             this.frameAnimationPlaying = false;
@@ -2472,7 +2472,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (i > 0) {
             Object[] objArrA = customUnitConfig.onDestroyListeners.a();
             for (int i2 = i - 1; i2 >= 0; i2--) {
-                ((CustomUnitRenderHook) objArrA[i2]).d(this, f);
+                ((CustomUnitRenderHook) objArrA[i2]).onRenderUnder(this, f);
             }
         }
         if (!RenderRegistry.drawUnit(this, gameEngine, UnitRenderLayer.BODY)) {
@@ -2510,7 +2510,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (i > 0) {
             Object[] objArrA2 = customUnitConfig.onDestroyListeners.a();
             for (int i3 = i - 1; i3 >= 0; i3--) {
-                ((CustomUnitRenderHook) objArrA2[i3]).e(this, f);
+                ((CustomUnitRenderHook) objArrA2[i3]).onRenderOver(this, f);
             }
         }
         RenderRegistry.drawUnit(this, gameEngine, UnitRenderLayer.OVER_UNIT);
@@ -2591,7 +2591,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (i > 0) {
             Object[] objArrA3 = customUnitConfig.onDestroyListeners.a();
             for (int i5 = i - 1; i5 >= 0; i5--) {
-                ((CustomUnitRenderHook) objArrA3[i5]).c(this, f);
+                ((CustomUnitRenderHook) objArrA3[i5]).onRenderMiddle(this, f);
             }
             return true;
         }
@@ -3632,7 +3632,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (i > 0) {
             Object[] objArrA = this.unitConfig.onDestroyListeners.a();
             for (int i2 = i - 1; i2 >= 0; i2--) {
-                ((CustomUnitRenderHook) objArrA[i2]).f(this, f);
+                ((CustomUnitRenderHook) objArrA[i2]).onRenderFinal(this, f);
             }
         }
         super.p(f);
@@ -4057,7 +4057,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     }
 
     public void dv() {
-        CustomUnitLegController.a.b(this, 0.0f);
+        CustomUnitLegController.a.onFramePostUpdate(this, 0.0f);
     }
 
     public void dB() {

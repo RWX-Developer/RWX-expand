@@ -14,7 +14,7 @@ public class ANRWatchdog extends Thread {
     private static final InterruptCallback b = new InterruptCallback() { // from class: com.corrodinggames.rts.gameFramework.utility.d.2
         @Override // com.corrodinggames.rts.gameFramework.utility.InterruptCallback
         public void a(InterruptedException interruptedException) {
-            Log.c("ANRWatchdog", "Interrupted: " + interruptedException.getMessage());
+            Log.warn("ANRWatchdog", "Interrupted: " + interruptedException.getMessage());
         }
     };
     /* JADX INFO: renamed from: c */

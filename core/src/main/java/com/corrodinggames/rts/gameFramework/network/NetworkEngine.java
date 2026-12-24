@@ -1125,15 +1125,15 @@ public final class NetworkEngine {
 
     void a(byte[] bArr, NetworkConnection networkConnection) {
         if (!GameEngine.isDedicatedServer()) {
-            Log.d("RustedWarfare", "Ignoring incoming resync tagged as debug only");
+            Log.debug("RustedWarfare", "Ignoring incoming resync tagged as debug only");
             return;
         }
         if (networkConnection.isDirectClient) {
-            Log.d("RustedWarfare", "Ignoring desync client save, as past desync was already saved");
+            Log.debug("RustedWarfare", "Ignoring desync client save, as past desync was already saved");
             return;
         }
         networkConnection.isDirectClient = true;
-        Log.d("RustedWarfare", "Saving client save for debugging");
+        Log.debug("RustedWarfare", "Saving client save for debugging");
         File file = new File("desyncs/" + ("desync_" + Utility.formatCurrentDate("d MMM yyyy HH.mm.ss") + "_" + networkConnection.connectionId));
         file.getParentFile().mkdirs();
         try {
@@ -1430,7 +1430,7 @@ public final class NetworkEngine {
     }
 
     public void d(String str) {
-        Log.b("RustedWarfare", "network:" + str);
+        Log.error("RustedWarfare", "network:" + str);
     }
 
     public static void e(String str) {
@@ -1438,7 +1438,7 @@ public final class NetworkEngine {
     }
 
     public void f(String str) {
-        Log.d("RustedWarfare", "reportProblem:" + str);
+        Log.debug("RustedWarfare", "reportProblem:" + str);
         if (this.gameHasBeenStarted) {
             b((NetworkConnection) null, -1, (String) null, str);
         } else {
@@ -2024,10 +2024,10 @@ public final class NetworkEngine {
                     gameOutputStream.writeInt(this.lastSyncedTick);
                     if (this.lastSyncedTick != i4 || this.stateChecksum.totalChecksum == 0) {
                         gameOutputStream.writeBoolean(false);
-                        Log.d("RustedWarfare", "got remoteSyncFrame for:" + i4 + " needed:" + this.lastSyncedTick + " lastSyncCheckSum:" + this.stateChecksum.totalChecksum);
+                        Log.debug("RustedWarfare", "got remoteSyncFrame for:" + i4 + " needed:" + this.lastSyncedTick + " lastSyncCheckSum:" + this.stateChecksum.totalChecksum);
                     } else {
                         gameOutputStream.writeBoolean(true);
-                        Log.d("RustedWarfare", "Running checksum");
+                        Log.debug("RustedWarfare", "Running checksum");
                         gameOutputStream.writeLong(j);
                         gameOutputStream.writeLong(this.stateChecksum.totalChecksum);
                         boolean z = false;
@@ -2044,7 +2044,7 @@ public final class NetworkEngine {
                         }
                         int i5 = gameInputStream3.readInt();
                         if (i5 != this.stateChecksum.fields.size()) {
-                            Log.d("RustedWarfare", "checkSumSize!=syncCheckList.size()");
+                            Log.debug("RustedWarfare", "checkSumSize!=syncCheckList.size()");
                         }
                         gameOutputStream.startBlock("checkList");
                         gameOutputStream.writeInt(i5);
@@ -2082,7 +2082,7 @@ public final class NetworkEngine {
                         gameInputStream4.startBlockNamed("checkList");
                         gameInputStream4.readInt();
                         if (gameInputStream4.readInt() != this.stateChecksum.fields.size()) {
-                            Log.d("RustedWarfare", "checkSumSize!=syncCheckList.size()");
+                            Log.debug("RustedWarfare", "checkSumSize!=syncCheckList.size()");
                         }
                         for (ChecksumField checksumField2 : this.stateChecksum.fields) {
                             long j3 = gameInputStream4.readLong();
@@ -4522,7 +4522,7 @@ public final class NetworkEngine {
                 }
             }
         } catch (SocketException e) {
-            Log.d("RustedWarfare", e.toString());
+            Log.debug("RustedWarfare", e.toString());
         }
         return arrayList;
     }

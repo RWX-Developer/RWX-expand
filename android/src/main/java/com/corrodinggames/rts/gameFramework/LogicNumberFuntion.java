@@ -11,7 +11,7 @@ public final class LogicNumberFuntion {
     private LogicNumberFuntion() {
     }
 
-    public static String a(InputStream inputStream) throws IOException {
+    public static String readStreamUtf8(InputStream inputStream) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;
@@ -21,11 +21,11 @@ public final class LogicNumberFuntion {
         return output.toString("UTF-8");
     }
 
-    public static void a(RectF rect, float amount) {
+    public static void expandRect(RectF rect, float amount) {
         rect.inset(-amount, -amount);
     }
 
-    public static String d(long bytes) {
+    public static String formatBytes(long bytes) {
         if (bytes < 1024L) {
             return bytes + "b";
         }
@@ -35,14 +35,14 @@ public final class LogicNumberFuntion {
         return (bytes / (1024L * 1024L)) + "mb";
     }
 
-    public static String i(String value) {
+    public static String stripExtension(String value) {
         int slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
         String name = slash >= 0 ? value.substring(slash + 1) : value;
         int dot = name.lastIndexOf('.');
         return dot > 0 ? name.substring(0, dot) : name;
     }
 
-    public static boolean r(String value) {
+    public static boolean containsNonAscii(String value) {
         int length = value.length();
         int index = 0;
         while (index < length) {
@@ -55,18 +55,18 @@ public final class LogicNumberFuntion {
         return false;
     }
 
-    public static String[] b(String value, char delimiter) {
+    public static String[] splitByChar(String value, char delimiter) {
         if (value == null) {
             return new String[]{""};
         }
         return value.split(java.util.regex.Pattern.quote(String.valueOf(delimiter)), -1);
     }
 
-    public static float e(float from, float to, float amount) {
+    public static float lerp(float from, float to, float amount) {
         return from + ((to - from) * amount);
     }
 
-    public static int b(int alpha, int red, int green, int blue) {
+    public static int argb(int alpha, int red, int green, int blue) {
         return Color.argb(alpha, red, green, blue);
     }
 

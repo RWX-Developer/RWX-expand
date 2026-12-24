@@ -250,7 +250,7 @@ public final class PathCostMap {
             for (short short5 = 0; short5 < c; ++short5) {
                 if (this.g[short4 * c + short5] == 0) {
                     if (short3 <= 0) {
-                        Log.d("RustedWarfare", "warning buildIsolatedGroups looped, ending");
+                        Log.debug("RustedWarfare", "warning buildIsolatedGroups looped, ending");
                         return;
                     }
                     final int a = this.a(short4, short5, short3);

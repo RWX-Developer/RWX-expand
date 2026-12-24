@@ -303,11 +303,11 @@ public class GameLogic extends GameEngine {
     @Override // com.corrodinggames.rts.gameFramework.GameEngine
     /* JADX INFO: renamed from: a */
     public synchronized void init() {
-        Log.d("RustedWarfare", "--- ----------------- ----");
-        Log.d("RustedWarfare", "--- GameEngine:init() ----");
-        Log.d("RustedWarfare", "--- ----------------- ----");
+        Log.debug("RustedWarfare", "--- ----------------- ----");
+        Log.debug("RustedWarfare", "--- GameEngine:init() ----");
+        Log.debug("RustedWarfare", "--- ----------------- ----");
         if (this.isInitialized) {
-            Log.d("RustedWarfare", "GameEngine init has already been called");
+            Log.debug("RustedWarfare", "GameEngine init has already been called");
             return;
         }
         GameEngine.log("Version:" + getVersionNameWithSuffix());
@@ -726,7 +726,7 @@ public class GameLogic extends GameEngine {
 
             if (!this.hasLoadedLevel) {
                 if (!this.isStopped) {
-                    Log.d("RustedWarfare", "game running without a loaded level!!!");
+                    Log.debug("RustedWarfare", "game running without a loaded level!!!");
                     this.stopAndClose();
 
                     try {

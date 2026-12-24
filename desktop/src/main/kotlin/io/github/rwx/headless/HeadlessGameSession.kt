@@ -134,8 +134,8 @@ class HeadlessGameSession(
         InputController.b = DesktopInputHandler()
         MusicManager.musicFactory = NullMusicFactory()
         SoundEngine.soundFactory = object : NullSound() {
-            override fun a(name: String?, stream: AssetInputStream?, registerByName: Boolean) =
-                try { super.a(name, stream, registerByName) } finally { stream?.close() }
+            override fun createSoundFromAsset(name: String?, stream: AssetInputStream?, registerByName: Boolean) =
+                try { super.createSoundFromAsset(name, stream, registerByName) } finally { stream?.close() }
         }
         val resolved = viewport.takeIf { it.width > 0 && it.height > 0 } ?: defaultPreloadViewport
         return ensureRendererEngine(resolved, graphics, view).also {

@@ -73,19 +73,19 @@ public class C0009fo {
         this.d = VariableScope.nullOrMissingString;
         this.n = new TextureSettings[0];
         String str2 = "assets/shaders/plain.vert";
-        this.c = LogicNumberFuntion.i(str);
+        this.c = LogicNumberFuntion.stripExtension(str);
         this.g = str2;
         this.h = str;
-        AssetInputStream assetInputStreamK = FileSystem.k(this.g);
+        AssetInputStream assetInputStreamK = FileSystem.openAsset(this.g);
         if (assetInputStreamK == null) {
             throw new IOException("Cannot find: " + this.g);
         }
-        this.e = LogicNumberFuntion.a(assetInputStreamK);
-        AssetInputStream assetInputStreamK2 = FileSystem.k(this.h);
+        this.e = LogicNumberFuntion.readStreamUtf8(assetInputStreamK);
+        AssetInputStream assetInputStreamK2 = FileSystem.openAsset(this.h);
         if (assetInputStreamK2 == null) {
             throw new IOException("Cannot find: " + this.h);
         }
-        this.f = LogicNumberFuntion.a(assetInputStreamK2);
+        this.f = LogicNumberFuntion.readStreamUtf8(assetInputStreamK2);
         long jA = FileChangeEngine.a(this.g, false);
         long jA2 = FileChangeEngine.a(this.h, false);
         this.i = jA;

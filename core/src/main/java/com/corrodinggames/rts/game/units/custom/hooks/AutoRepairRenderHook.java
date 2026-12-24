@@ -10,7 +10,7 @@ public class AutoRepairRenderHook extends CustomUnitRenderHook {
     public static final CustomUnitRenderHook a = new AutoRepairRenderHook();
 
     @Override // com.corrodinggames.rts.game.units.custom.hooks.CustomUnitRenderHook
-    public void b(CustomUnit customUnit, float f) {
+    public void onFramePostUpdate(CustomUnit customUnit, float f) {
         customUnit.u += f;
         if (customUnit.u > 40.0f && customUnit.hasNoCurrentWaypoint()) {
             customUnit.u = 0.0f;

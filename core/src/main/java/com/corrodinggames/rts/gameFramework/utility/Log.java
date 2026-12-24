@@ -4,27 +4,27 @@ public final class Log {
     private Log() {
     }
 
-    public static int a(String tag, String message) {
+    public static int info(String tag, String message) {
         print(tag, message, null, false);
         return 0;
     }
 
-    public static int b(String tag, String message) {
+    public static int error(String tag, String message) {
         print(tag, message, null, true);
         return 0;
     }
 
-    public static int b(String tag, String message, Throwable throwable) {
+    public static int error(String tag, String message, Throwable throwable) {
         print(tag, message, throwable, true);
         return 0;
     }
 
-    public static int c(String tag, String message) {
+    public static int warn(String tag, String message) {
         print(tag, message, null, true);
         return 0;
     }
 
-    public static int d(String tag, String message) {
+    public static int debug(String tag, String message) {
         print(tag, message, null, false);
         return 0;
     }

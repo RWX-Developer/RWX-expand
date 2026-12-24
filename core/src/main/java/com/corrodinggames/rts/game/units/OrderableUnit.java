@@ -3353,7 +3353,7 @@ public abstract class OrderableUnit extends UnitBase {
         // RWX：holdFire/returnFire 或自身处于 transfer 不可用状态时，b() 对所有候选都返回 false，
         // 整次空间索引扫描纯属空转，直接跳过（目标不变，与原逻辑等价）。
         if (!this.isTransferUnavailable() && this.attackMode != AttackMode.holdFire && this.attackMode != AttackMode.returnFire) {
-            aQ.a(f2);
+            aQ.setSearchRange(f2);
             gameEngine.unitSpatialIndex.a(this.posX, this.posY, f2, this, f, aQ);
             BaseUnit picked = aQ.nearestThreat != null ? aQ.nearestThreat : aQ.nearestAny;
             if (picked != null) {
